@@ -13,7 +13,7 @@ const RESEND = process.env.RESEND_API_KEY || '', MAIL_FROM = process.env.MAIL_FR
 const STRIPE = process.env.STRIPE_SECRET_KEY || '', CURRENCY = (process.env.CURRENCY || 'usd').toLowerCase();
 // like Tally: forms and answers are unlimited on Free (fair use); Pro removes the branding and adds webhooks and bigger uploads
 const PLANS = { free: { name: 'Free', price: 0, forms: +(process.env.FREE_FORMS || 100000), monthly: +(process.env.FREE_MONTHLY || 100000), upload: 10 }, pro: { name: 'Pro', price: +(process.env.PRO_PRICE || 19), forms: 100000, monthly: 1000000, upload: 50 } };
-const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'file', 'signature', 'statement'];
+const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'file', 'signature', 'statement', 'ranking', 'payment'];
 const FILES = path.join(DATA_DIR, 'files'); fs.mkdirSync(FILES, { recursive: true });
 
 // ---------- storage ----------
@@ -32,6 +32,9 @@ function cleanField(f, i) {
   const type = TYPES.includes(f.type) ? f.type : 'short';
   const o = { id: typeof f.id === 'string' && /^[\w-]{1,20}$/.test(f.id) ? f.id : id(5), type, label: clean(f.label, 300) || `Question ${i + 1}`, help: clean(f.help, 500), required: !!f.required && type !== 'statement' };
   if (['choice', 'multi', 'dropdown'].includes(type)) { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 50); if (!o.options.length) o.options = ['Option 1', 'Option 2']; o.other = !!f.other && type !== 'dropdown'; }
+  if (type === 'ranking') { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 20); if (o.options.length < 2) o.options = ['First thing', 'Second thing', 'Third thing']; }
+  if (type === 'payment') { o.amount = Math.max(0.5, Math.min(100000, Math.round((+f.amount || 10) * 100) / 100)); o.currency = ['usd', 'gbp', 'eur', 'inr', 'cad', 'aud'].includes(f.currency) ? f.currency : 'usd'; o.required = true; }
+  if (['choice', 'dropdown', 'yesno'].includes(type) && f.correct != null && f.correct !== '') { const c = clean(f.correct, 120); if (type === 'yesno' ? ['Yes', 'No'].includes(c) : (o.options || []).includes(c)) o.correct = c; }
   if (type === 'rating') o.max = [3, 5, 10].includes(+f.max) ? +f.max : 5;
   if (type === 'scale') { o.min = +f.min === 1 ? 1 : 0; o.max = Math.max(o.min + 2, Math.min(10, +f.max || 10)); o.lo = clean(f.lo, 40); o.hi = clean(f.hi, 40); }
   if (type === 'number') { if (f.minV !== '' && f.minV != null && isFinite(+f.minV)) o.minV = +f.minV; if (f.maxV !== '' && f.maxV != null && isFinite(+f.maxV)) o.maxV = +f.maxV; }
@@ -56,6 +59,8 @@ function cleanForm(b, f = {}) {
   if (b.button !== undefined) f.button = clean(b.button, 40);
   // hidden fields: values read from the link, e.g. ?source=newsletter
   if (b.hidden !== undefined) f.hidden = [...new Set((Array.isArray(b.hidden) ? b.hidden : String(b.hidden).split(/[\s,]+/)).map(x => clean(x, 40).toLowerCase()).filter(x => /^[a-z][a-z0-9_]{0,39}$/.test(x)))].slice(0, 20);
+  if (b.quiz !== undefined) f.quiz = !!b.quiz;
+  if (typeof b.password === 'string') { const pw = String(b.password || ''); f.pw = pw ? hash(pw.slice(0, 100)) : ''; }
   if (b.webhook !== undefined) f.webhook = /^https:\/\/[^\s]+$/.test(b.webhook || '') ? clean(b.webhook, 500) : '';
   return f;
 }
@@ -72,6 +77,7 @@ const TEMPLATES = {
 // ---------- answers ----------
 function checkAnswer(f, v) {
   const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
+  if (f.type === 'payment') return null;
   if (empty) return f.required ? 'This question needs an answer.' : null;
   const s = String(v);
   switch (f.type) {
@@ -83,6 +89,8 @@ function checkAnswer(f, v) {
     case 'yesno': return ['Yes', 'No'].includes(s) ? null : 'Please answer yes or no.';
     case 'rating': return Number.isInteger(+s) && +s >= 1 && +s <= f.max ? null : 'Please pick a rating.';
     case 'scale': return Number.isInteger(+s) && +s >= f.min && +s <= f.max ? null : 'Please pick a number.';
+    case 'ranking': return Array.isArray(v) && v.length === f.options.length && f.options.every(o => v.includes(o)) ? null : 'Please put all the items in order.';
+    case 'payment': return null;
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(s) ? null : 'Please pick a date.';
     case 'file': case 'signature': { const ok = v && typeof v === 'object' && db.files[v.key] && db.files[v.key].form === f.form && db.files[v.key].field === f.id;
       return ok ? null : f.type === 'file' ? 'Please upload the file again.' : 'Please sign again.'; }
@@ -110,15 +118,30 @@ const periodEnd = s => ((s.current_period_end || (s.items && s.items.data && s.i
 async function refreshPlan(u) { if (!STRIPE || !u.sub || (u.checkedAt || 0) > Date.now() - 6 * 36e5) return; u.checkedAt = Date.now();
   try { const s = await stripe('subscriptions/' + encodeURIComponent(u.sub)); if (['active', 'trialing'].includes(s.status)) u.planUntil = periodEnd(s) + 6 * 36e5; else if (['canceled', 'unpaid', 'incomplete_expired'].includes(s.status)) u.planUntil = 0; save(); } catch (_) {} }
 async function mail(to, subject, html) { if (!RESEND || !to) return; try { await fetch(process.env.RESEND_API || 'https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + RESEND, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: MAIL_FROM, to, subject, html }) }); } catch (_) {} }
+// payments inside a form: the form owner connects their own Stripe account; the person filling it in pays the owner directly
+async function ownerStripe(u, p, form) { const r = await fetch((process.env.STRIPE_API || 'https://api.stripe.com/v1/') + p, { method: form ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + u.stripeKey, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) }, body: form ? new URLSearchParams(form) : undefined, signal: AbortSignal.timeout(15000) });
+  const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || 'Stripe error'); return j; }
+const scoreOf = (f, out) => { const qs = f.fields.filter(q => q.correct != null); return { score: qs.filter(q => out[q.id] === q.correct).length, max: qs.length }; };
+const unlocked = (f, pw) => !f.pw || (pw && checkPw(String(pw).slice(0, 100), f.pw));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+function finish(f, r, owner, out, hid, req, res) {
+        db.responses[r.id] = r; f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
+        if (f.notify) mail(f.owner, `New answer: ${f.title}`, `<h2>${esc(f.title)}</h2>${f.fields.filter(q => q.id in out).map(q => `<p><b>${esc(q.label)}</b><br>${esc([].concat(out[q.id]).join(', '))}</p>`).join('')}<p><a href="${base(req)}/app/forms/${f.id}/results">See all answers</a></p>`);
+        if (f.webhook && planOf(owner) === 'pro') { // send the answer to the owner's own system (Zapier, Make, their server…)
+          const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid,
+            answers: f.fields.filter(q => q.id in out).map(q => ({ id: q.id, question: q.label, type: q.type, answer: out[q.id] && out[q.id].key ? `${base(req)}/files/${out[q.id].key}` : out[q.id] })) } };
+          fetch(f.webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Formsmith-Webhook' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
+            .then(x => { f.webhookStatus = x.status; save(); }).catch(e => { f.webhookStatus = 'error'; save(); }); }
+        return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}) });
+}
 // ---------- http ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
-const pubForm = f => ({ slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
-const ownForm = f => ({ ...pubForm(f), id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
+const pubForm = f => ({ quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
+const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
@@ -158,6 +181,7 @@ http.createServer(async (req, res) => {
 
       // ----- public form -----
       if ((m = M('GET', /^\/api\/f\/([\w-]+)$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
+        if (!unlocked(f, req.headers['x-form-password'])) { if (req.headers['x-form-password'] && limited('fpw:' + ip, 20, 6e5)) return send(res, 429, { error: 'Too many tries. Wait a few minutes.' }); return send(res, 401, { locked: true, title: f.title, theme: f.theme, error: req.headers['x-form-password'] ? 'Wrong password.' : 'This form is protected.' }); }
         if (url.searchParams.get('view') === '1') { f.views = (f.views || 0) + 1; save(); } return send(res, 200, { form: pubForm(f) }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)\/upload$/))) { // a file or a signature for one question; the answer then points at it
         const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
@@ -176,6 +200,7 @@ http.createServer(async (req, res) => {
         const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
         if (!isOpen(f)) return send(res, 410, { error: 'This form is closed and no longer takes answers.' });
         if (b.website) return send(res, 200, { ok: true }); // bots fill the hidden field
+        if (!unlocked(f, b.password)) return send(res, 401, { error: 'This form is protected.' });
         if (limited('sub:' + ip + f.id, 30, 36e5)) return send(res, 429, { error: 'Too many answers from you. Try again later.' });
         const owner = db.users[f.owner]; if (usage(owner) >= PLANS[planOf(owner)].monthly) return send(res, 402, { error: 'This form has reached its monthly answer limit. Please contact the form owner.' });
         const a = b.answers && typeof b.answers === 'object' ? b.answers : {}, out = {}, seen = path_(f, a);
@@ -184,23 +209,34 @@ http.createServer(async (req, res) => {
           q.form = f.id;
           const e = checkAnswer(q, v); delete q.form; if (e) return send(res, 400, { error: e, field: q.id }); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) out[q.id] = q.type === 'number' || q.type === 'rating' || q.type === 'scale' ? +v : v; }
         const hid = {}; for (const k of f.hidden || []) { const v = b.hidden && b.hidden[k]; if (v != null && v !== '') hid[k] = clean(v, 300); }
-        const r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
+        const pay = seen.find(q => q.type === 'payment'), sc = f.quiz ? scoreOf(f, out) : null;
+        const r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(sc ? { score: sc.score, max: sc.max } : {}), ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
         for (const v of Object.values(out)) if (v && v.key && db.files[v.key]) db.files[v.key].response = r.id;
-        db.responses[r.id] = r; f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
-        if (f.notify) mail(f.owner, `New answer: ${f.title}`, `<h2>${esc(f.title)}</h2>${f.fields.filter(q => q.id in out).map(q => `<p><b>${esc(q.label)}</b><br>${esc([].concat(out[q.id]).join(', '))}</p>`).join('')}<p><a href="${base(req)}/app/forms/${f.id}/results">See all answers</a></p>`);
-        if (f.webhook && planOf(owner) === 'pro') { // send the answer to the owner's own system (Zapier, Make, their server…)
-          const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid,
-            answers: f.fields.filter(q => q.id in out).map(q => ({ id: q.id, question: q.label, type: q.type, answer: out[q.id] && out[q.id].key ? `${base(req)}/files/${out[q.id].key}` : out[q.id] })) } };
-          fetch(f.webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Formsmith-Webhook' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
-            .then(x => { f.webhookStatus = x.status; save(); }).catch(e => { f.webhookStatus = 'error'; save(); }); }
-        return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect });
+        if (pay) { // hold the answer until the payment is made on the owner's Stripe
+          if (!owner.stripeKey) return send(res, 400, { error: 'This form cannot take payments right now. Please contact its owner.' });
+          r.status = 'pending'; db.responses[r.id] = r; save();
+          try { const back = base(req) + '/f/' + f.slug; const cs = await ownerStripe(owner, 'checkout/sessions', { mode: 'payment', 'metadata[response]': r.id, 'payment_intent_data[metadata][response]': r.id, success_url: back + '?paid=' + r.id, cancel_url: back, ...(Object.values(out).find(v => typeof v === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) ? { customer_email: Object.values(out).find(v => typeof v === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) } : {}),
+              'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': pay.currency, 'line_items[0][price_data][unit_amount]': String(Math.round(pay.amount * 100)), 'line_items[0][price_data][product_data][name]': (pay.label || f.title).slice(0, 200) });
+            r.checkout = cs.id; save(); return send(res, 200, { pay: cs.url }); }
+          catch (e) { delete db.responses[r.id]; save(); return send(res, 502, { error: 'Payment could not start: ' + e.message }); } }
+        return finish(f, r, owner, out, hid, req, res);
+      }
+      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/paid$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]), r = f && db.responses[clean(b.response, 20)]; if (!r || r.form !== f.id) return send(res, 404, { error: 'Answer not found.' });
+        if (r.status !== 'pending') return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}) });
+        const owner = db.users[f.owner]; try { const cs = await ownerStripe(owner, 'checkout/sessions/' + encodeURIComponent(r.checkout)); if (cs.payment_status !== 'paid' || (cs.metadata || {}).response !== r.id) return send(res, 402, { error: 'The payment has not gone through yet.' });
+          r.status = 'paid'; r.paid = { amount: cs.amount_total / 100, currency: cs.currency, pi: cs.payment_intent }; return finish(f, r, owner, r.answers, r.hidden || {}, req, res); } catch (e) { return send(res, 502, { error: e.message }); }
       }
 
       if (!me) return send(res, 401, { error: 'Please sign in.' });
       await refreshPlan(me);
       const mine = () => Object.values(db.forms).filter(f => f.owner === me.email).sort((x, y) => y.updated - x.updated);
       const own = fid => { const f = db.forms[fid]; return f && f.owner === me.email ? f : null; };
-      if (M('GET', '/api/me')) return send(res, 200, { user: { email: me.email, name: me.name, plan: planOf(me), planUntil: me.planUntil || 0, usage: usage(me), limits: PLANS[planOf(me)] } });
+      if (M('GET', '/api/me')) return send(res, 200, { user: { email: me.email, name: me.name, plan: planOf(me), planUntil: me.planUntil || 0, usage: usage(me), limits: PLANS[planOf(me)], pay: { connected: !!me.stripeKey, test: /_test_/.test(me.stripeKey || ''), account: me.stripeAccount || '' } } });
+      if (M('POST', '/api/me/stripe')) { const k = String(b.key || '').trim();
+        if (!k) { delete me.stripeKey; delete me.stripeAccount; save(); return send(res, 200, { ok: true }); }
+        if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{10,}$/.test(k)) return send(res, 400, { error: 'That does not look like a Stripe secret key. It starts with sk_live_ or rk_live_.' });
+        try { const t = { stripeKey: k }; await ownerStripe(t, 'checkout/sessions?limit=1'); me.stripeKey = k; try { const a = await ownerStripe(t, 'account'); me.stripeAccount = (a.settings && a.settings.dashboard && a.settings.dashboard.display_name) || a.email || ''; } catch (_) { me.stripeAccount = ''; } save(); return send(res, 200, { ok: true, account: me.stripeAccount }); }
+        catch (e) { return send(res, 400, { error: 'Stripe did not accept this key: ' + e.message }); } }
       if (M('POST', '/api/logout')) { delete db.sessions[tok]; save(); return send(res, 200, { ok: true }); }
       if (M('GET', '/api/forms')) return send(res, 200, { forms: mine().map(ownForm) });
       if (M('POST', '/api/forms')) {
@@ -218,7 +254,7 @@ http.createServer(async (req, res) => {
         db.forms[c.id] = c; save(); return send(res, 200, { form: ownForm(c) }); }
       if ((m = M('DELETE', /^\/api\/forms\/([\w-]+)$/))) { const f = own(m[1]); if (!f) return send(res, 404, { error: 'Not found' }); delete db.forms[f.id]; for (const r of Object.values(db.responses)) if (r.form === f.id) delete db.responses[r.id]; for (const [k, fl] of Object.entries(db.files)) if (fl.form === f.id) delete db.files[k]; fs.rmSync(path.join(FILES, f.id), { recursive: true, force: true }); save(); return send(res, 200, { ok: true }); }
       if ((m = M('GET', /^\/api\/forms\/([\w-]+)\/responses$/))) { const f = own(m[1]); if (!f) return send(res, 404, { error: 'Not found' });
-        const rs = Object.values(db.responses).filter(r => r.form === f.id).sort((x, y) => y.at - x.at);
+        const rs = Object.values(db.responses).filter(r => r.form === f.id && r.status !== 'pending').sort((x, y) => y.at - x.at);
         return send(res, 200, { form: ownForm(f), responses: rs.slice(0, 5000) }); }
       if ((m = M('DELETE', /^\/api\/responses\/([\w-]+)$/))) { const r = db.responses[m[1]], f = r && own(r.form); if (!f) return send(res, 404, { error: 'Not found' }); delete db.responses[r.id]; for (const [k, fl] of Object.entries(db.files)) if (fl.response === r.id) { fs.rmSync(path.join(FILES, fl.form, k), { force: true }); delete db.files[k]; } f.count = Math.max(0, (f.count || 1) - 1); save(); return send(res, 200, { ok: true }); }
 

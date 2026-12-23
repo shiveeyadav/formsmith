@@ -128,3 +128,7 @@ code.blk{display:block;background:var(--ink);color:#e8e4ff;border-radius:12px;pa
 .sigbar{display:flex;justify-content:space-between;margin-top:6px}
 .sigimg{height:48px;background:#fff;border-radius:6px;border:1px solid #ddd}
 code{font-size:.92em;background:rgba(0,0,0,.06);padding:1px 5px;border-radius:5px}
+
+.rank{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;max-width:520px}.rank li{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid var(--fbd,#0002);border-radius:12px;background:var(--fopt,#fff1)}.rank .rt{flex:1;font-size:18px}.rank button{width:36px;height:36px;border-radius:9px;border:1.5px solid currentColor;background:none;color:inherit;cursor:pointer;font-size:16px}.rank button:disabled{opacity:.25;cursor:default}.rank .k{min-width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-size:13px;font-weight:700;border:1.5px solid currentColor}
+.paybox{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;padding:18px 20px;border:2px solid currentColor;border-radius:16px}.paybox b{display:block;font-size:30px}.paybox .cards{font-size:30px}
+.score{display:flex;align-items:baseline;justify-content:center;gap:8px;margin:6px 0 4px}.score b{font-size:64px;line-height:1}.score span{font-size:24px;opacity:.7}

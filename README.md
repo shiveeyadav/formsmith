@@ -1,6 +1,6 @@
 # Formsmith
 
-Forms and surveys people enjoy filling in, like Typeform / Tally: one question at a time (or a classic page), 13 question types, jump logic, six themes, templates, a share link and embed code, a summary of answers (charts, averages, NPS), a table of all answers, CSV export, and a Pro plan through Stripe.
+Forms and surveys people enjoy filling in, like Typeform / Tally: one question at a time (or a classic page), 17 question types (including ranking and **payments** through the owner's own Stripe), quizzes with a score at the end, password-protected forms, jump logic, six themes, templates, a share link and embed code, a summary of answers (charts, averages, NPS), a table of all answers, CSV export, and a Pro plan through Stripe.
 
 Zero dependencies, Node 18+. `node server.js`, data in `DATA_DIR/db.json` (use a persistent disk).
 
@@ -12,4 +12,4 @@ Zero dependencies, Node 18+. `node server.js`, data in `DATA_DIR/db.json` (use a
 
 Plans: Free = 3 forms, 100 answers a month. Pro = unlimited forms, 10,000 answers a month, no "Made with Formsmith", email on every answer.
 
-Test: `DATA_DIR=/tmp/fsd PORT=3991 node server.js` then `python3 tools/ui-test.py`.
+Test: `DATA_DIR=/tmp/fsd PORT=3991 node server.js` then `python3 tools/ui-test.py`. Ranking, quiz, password and payments: `python3 tools/new-test.py` (own server + fake Stripe).
