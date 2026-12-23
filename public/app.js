@@ -11,7 +11,7 @@ addEventListener('popstate', route);
 const modal = h => { $('#mcard').innerHTML = h; $('#modal').classList.remove('hidden'); }, closeModal = () => $('#modal').classList.add('hidden');
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 const LOGO = '<a class="logo" href="/" data-nav><img src="/icon.svg" alt="">Formsmith</a>';
-const TYPE = { short: ['Short answer', '✏️'], long: ['Long answer', '📝'], email: ['Email', '✉️'], phone: ['Phone', '📞'], number: ['Number', '#'], choice: ['Multiple choice', '◉'], multi: ['Checkboxes', '☑'], dropdown: ['Dropdown', '▾'], yesno: ['Yes / No', '👍'], rating: ['Rating', '★'], scale: ['Opinion scale', '📊'], date: ['Date', '📅'], statement: ['Statement', '💬'] };
+const TYPE = { short: ['Short answer', '✏️'], long: ['Long answer', '📝'], email: ['Email', '✉️'], phone: ['Phone', '📞'], number: ['Number', '#'], choice: ['Multiple choice', '◉'], multi: ['Checkboxes', '☑'], dropdown: ['Dropdown', '▾'], yesno: ['Yes / No', '👍'], rating: ['Rating', '★'], scale: ['Opinion scale', '📊'], date: ['Date', '📅'], file: ['File upload', '📎'], signature: ['Signature', '✍️'], statement: ['Statement', '💬'] };
 const THEMES = { ink: ['#17142b', '#b8a6ff', 'Ink'], ocean: ['#0b3550', '#7fe3ff', 'Ocean'], forest: ['#123b2e', '#b6f07e', 'Forest'], sunset: ['#fff1e6', '#e8590c', 'Sunset'], grape: ['#2d0b4e', '#ffa8f3', 'Grape'], paper: ['#ffffff', '#4f2ee8', 'Paper'] };
 const money = n => (INFO && INFO.currency === 'gbp' ? '£' : INFO && INFO.currency === 'eur' ? '€' : '$') + n;
 
@@ -37,7 +37,7 @@ function landing() {
   const pro = (INFO.plans || []).find(x => x.id === 'pro') || { price: 19 };
   $('#view').innerHTML = `<header class="top">${LOGO}<nav><a class="btn ghost hide-s" href="#pricing">Pricing</a>${token ? '<a class="btn pri" href="/app" data-nav>My forms</a>' : '<a class="btn ghost" href="/login" data-nav>Sign in</a><a class="btn pri" href="/signup" data-nav>Start free</a>'}</nav></header>
   <section class="hero"><div><h1>Forms people <mark>actually</mark> enjoy filling in</h1><p>Ask one question at a time, like a conversation. More people finish your forms, and every answer lands in one tidy place.</p>
-    <a class="btn pri big" href="${token ? '/app' : '/signup'}" data-nav>Make a form, it's free</a><p class="dim small" style="margin-top:12px">No card needed. Free for 3 forms and 100 answers a month.</p></div>
+    <a class="btn pri big" href="${token ? '/app' : '/signup'}" data-nav>Make a form, it's free</a><p class="dim small" style="margin-top:12px">No card needed. Unlimited forms and answers, free.</p></div>
     <div class="demo" id="demo"><i class="pb"></i><span class="dn">2 →</span><h2>How did you hear about us?</h2><div class="ch"><b>A</b>A friend told me</div><div class="ch"><b>B</b>Instagram</div><div class="ch"><b>C</b>Google search</div><div class="ch"><b>D</b>Somewhere else</div></div></section>
   <section class="band"><h2 class="t">Everything you need, nothing you don't</h2><div class="grid3">
     <div class="tile"><div class="em">🎯</div><h3>One question at a time</h3><p>A calm, full-screen form that works with the keyboard: press Enter to move on, or A, B, C to answer.</p></div>
@@ -47,8 +47,8 @@ function landing() {
     <div class="tile"><div class="em">🔗</div><h3>Share anywhere</h3><p>A short link for WhatsApp and email, or embed the form right on your own website.</p></div>
     <div class="tile"><div class="em">⚡</div><h3>Ready-made templates</h3><p>Contact, feedback, RSVP, job application, order request and customer satisfaction, ready in one click.</p></div></div></section>
   <section class="band" id="pricing"><h2 class="t">Simple pricing</h2><div class="prices">
-    <div class="price"><b>Free</b><div class="amt">${money(0)}</div><ul><li>3 forms</li><li>100 answers a month</li><li>All question types and logic</li><li>CSV export</li></ul><a class="btn" href="/signup" data-nav style="width:100%">Start free</a></div>
-    <div class="price pro"><b>Pro</b><div class="amt">${money(pro.price)}<small class="dim" style="font-size:16px">/month</small></div><ul><li>Unlimited forms</li><li>10,000 answers a month</li><li>Remove "Made with Formsmith"</li><li>Email me on every answer</li></ul><a class="btn pri" href="${token ? '/app/billing' : '/signup'}" data-nav style="width:100%">Go Pro</a></div></div></section>
+    <div class="price"><b>Free</b><div class="amt">${money(0)}</div><ul><li>Unlimited forms</li><li>Unlimited answers</li><li>All question types and logic</li><li>File uploads up to 10 MB and signatures</li><li>Hidden fields and answer recall</li><li>CSV export and email alerts</li></ul><a class="btn" href="/signup" data-nav style="width:100%">Start free</a></div>
+    <div class="price pro"><b>Pro</b><div class="amt">${money(pro.price)}<small class="dim" style="font-size:16px">/month</small></div><ul><li>Everything in Free</li><li>Remove "Made with Formsmith"</li><li>Webhooks to Zapier, Make or your own system</li><li>File uploads up to 50 MB</li></ul><a class="btn pri" href="${token ? '/app/billing' : '/signup'}" data-nav style="width:100%">Go Pro</a></div></div></section>
   <footer class="foot">© ${new Date().getFullYear()} Formsmith · Made by Saint Michael Web Services Limited</footer>`;
   let k = 0; const chs = $$('#demo .ch'); clearInterval(window._demo); window._demo = setInterval(() => { if (!$('#demo')) return clearInterval(window._demo); chs.forEach((c, i) => c.classList.toggle('on', i === k % 4)); k++; }, 1100);
 }
@@ -111,7 +111,8 @@ function builder() {
   const targets = i => F.fields.slice(i + 1).map((x, k) => `<option value="${x.id}">${i + k + 2}. ${esc(x.label.slice(0, 40))}</option>`).join('') + '<option value="end">End of the form</option>';
   const answersFor = f => f.type === 'yesno' ? ['Yes', 'No'] : opts(f) ? f.options : f.type === 'rating' ? Array.from({ length: f.max }, (_, i) => String(i + 1)) : f.type === 'scale' ? Array.from({ length: f.max - f.min + 1 }, (_, i) => String(f.min + i)) : null;
   const qBody = (f, i) => `<div class="qbody">
-    <label class="lb">Question</label><input class="in" data-k="label" value="${esc(f.label)}">
+    <label class="lb">Question</label><input class="in" data-k="label" value="${esc(f.label)}">${i > 0 ? `<p class="dim small" style="margin:4px 0 0">Tip: write <code>{{1}}</code> to show the answer to question 1, e.g. "Thanks {{1}}!"</p>` : ''}
+    ${f.type === 'file' ? `<p class="dim small" style="margin:10px 0 0">People can upload one file (photos, PDFs, documents), up to ${ME && ME.plan === 'pro' ? 50 : 10} MB.</p>` : ''}${f.type === 'signature' ? '<p class="dim small" style="margin:10px 0 0">People sign with their finger or mouse. You get the signature as an image.</p>' : ''}
     <label class="lb">Description <span class="dim small">(optional)</span></label><input class="in" data-k="help" value="${esc(f.help || '')}">
     ${f.type === 'short' || f.type === 'long' ? `<label class="lb">Placeholder</label><input class="in" data-k="placeholder" value="${esc(f.placeholder || '')}">` : ''}
     ${opts(f) ? `<label class="lb">Options</label><div class="opts">${f.options.map((o, k) => `<div class="row"><input class="in" data-o="${k}" value="${esc(o)}"><button class="btn sm ghost" data-od="${k}" aria-label="Remove option">✕</button></div>`).join('')}</div><button class="btn sm" data-oa>+ Add option</button>${f.type !== 'dropdown' ? `<label class="chk" style="margin-top:10px"><input type="checkbox" data-b="other" ${f.other ? 'checked' : ''}> Allow "Other" with their own answer</label>` : ''}` : ''}
@@ -133,7 +134,9 @@ function builder() {
       <h3 style="margin-top:16px">Settings</h3><label class="chk"><input type="checkbox" id="opn" ${F.closed ? '' : 'checked'}> Taking answers</label>
       <label class="lb">Stop after this many answers</label><input class="in" id="lim" type="number" min="0" placeholder="No limit" value="${F.limit || ''}">
       <label class="lb">Close on</label><input class="in" id="cat" type="date" value="${F.closeAt ? new Date(F.closeAt).toISOString().slice(0, 10) : ''}">
-      <label class="chk" style="margin-top:12px"><input type="checkbox" id="ntf" ${F.notify ? 'checked' : ''}> Email me every new answer</label></aside></div>`;
+      <label class="chk" style="margin-top:12px"><input type="checkbox" id="ntf" ${F.notify ? 'checked' : ''}> Email me every new answer</label>
+      <h3 style="margin-top:16px">Hidden fields</h3><input class="in" id="hid" placeholder="source, campaign" value="${esc((F.hidden || []).join(', '))}"><p class="dim small">Track where answers come from: add <code>?source=newsletter</code> to your link and it's saved with each answer.</p>
+      <h3 style="margin-top:16px">Webhook ${ME && ME.plan === 'pro' ? '' : '<span class="pill">Pro</span>'}</h3><input class="in" id="whk" placeholder="https://hooks.zapier.com/…" value="${esc(F.webhook || '')}" ${ME && ME.plan === 'pro' ? '' : 'disabled'}><p class="dim small">${ME && ME.plan === 'pro' ? 'Every answer is sent here as JSON, to connect Zapier, Make, Sheets or your own system.' : '<a href="/app/billing" data-nav>Go Pro</a> to send every answer to Zapier, Make or your own system.'}</p></aside></div>`;
   const re = () => builder();
   $$('[data-q]').forEach(el => el.addEventListener('click', e => { if (sel === el.dataset.q) return; sel = el.dataset.q; re(); setTimeout(() => { const i = $(`[data-q="${sel}"] [data-k=label]`); i && i.focus(); }, 0); }));
   const cur = () => F.fields.find(f => f.id === sel), idx = () => F.fields.findIndex(f => f.id === sel);
@@ -150,7 +153,7 @@ function builder() {
   $$('.q.on [data-mv]').forEach(b => b.onclick = () => { const i = idx(), j = i + +b.dataset.mv; [F.fields[i], F.fields[j]] = [F.fields[j], F.fields[i]]; queue(); re(); });
   const cp = $('.q.on [data-cp]'); cp && (cp.onclick = () => { const i = idx(), c = { ...JSON.parse(JSON.stringify(cur())), id: uid(), logic: [] }; F.fields.splice(i + 1, 0, c); sel = c.id; queue(); re(); });
   const rm = $('.q.on [data-rm]'); rm && (rm.onclick = () => { if (F.fields.length < 2) return toast('A form needs at least one question'); const i = idx(), gone = sel; F.fields.splice(i, 1); F.fields.forEach(f => f.logic = (f.logic || []).filter(r => r.to !== gone)); sel = (F.fields[i] || F.fields[i - 1]).id; queue(); re(); });
-  $$('[data-add]').forEach(b => b.onclick = () => { const t = b.dataset.add, f = { id: uid(), type: t, label: { statement: 'A few words before the next questions', yesno: 'Do you agree?', rating: 'How would you rate it?', scale: 'How likely are you to recommend us?' }[t] || '', required: false, logic: [] };
+  $$('[data-add]').forEach(b => b.onclick = () => { const t = b.dataset.add, f = { id: uid(), type: t, label: { statement: 'A few words before the next questions', file: 'Upload a file', signature: 'Please sign here', yesno: 'Do you agree?', rating: 'How would you rate it?', scale: 'How likely are you to recommend us?' }[t] || '', required: false, logic: [] };
     if (['choice', 'multi', 'dropdown'].includes(t)) f.options = ['Option 1', 'Option 2']; if (t === 'rating') f.max = 5; if (t === 'scale') { f.min = 0; f.max = 10; }
     F.fields.push(f); sel = f.id; queue(); re(); setTimeout(() => { const i = $(`[data-q="${sel}"] [data-k=label]`); i.scrollIntoView({ block: 'center' }); i.focus(); }, 0); });
   $('#intro').oninput = () => { F.intro = $('#intro').value; queue(); }; $('#lay').onchange = () => { F.layout = $('#lay').value; queue(); };
@@ -159,6 +162,8 @@ function builder() {
   $('#opn').onchange = () => { F.closed = !$('#opn').checked; queue(); }; $('#lim').onchange = () => { F.limit = +$('#lim').value || 0; queue(); };
   $('#cat').onchange = () => { F.closeAt = $('#cat').value ? new Date($('#cat').value + 'T23:59:59').getTime() : 0; queue(); };
   $('#ntf').onchange = () => { F.notify = $('#ntf').checked; queue(); };
+  $('#hid').onchange = () => { F.hidden = $('#hid').value.split(/[\s,]+/).map(x => x.trim().toLowerCase()).filter(Boolean); queue(); };
+  $('#whk').onchange = () => { F.webhook = $('#whk').value.trim(); if (F.webhook && !/^https:\/\//.test(F.webhook)) toast('The webhook address must start with https://'); queue(); };
 }
 
 function shareTab(link) {
@@ -174,7 +179,10 @@ async function results() {
   let R; try { R = (await api(`forms/${F.id}/responses`)).responses; } catch (e) { return toast(e.message); }
   const Q = F.fields.filter(f => f.type !== 'statement'), n = R.length, fin = F.views ? Math.round(n / Math.max(F.views, n) * 100) : 0;
   const avgT = n ? Math.round(R.reduce((s, r) => s + (r.secs || 0), 0) / n) : 0;
-  const show = v => Array.isArray(v) ? v.join(', ') : v ?? '';
+  const furl = v => `${location.origin}/files/${v.key}?t=${encodeURIComponent(token)}`;
+  const show = v => Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? (v.key ? v.name : '') : v ?? '';
+  const cell = (f, v) => v && v.key ? (f.type === 'signature' ? `<a href="${furl(v)}" target="_blank" rel="noopener"><img class="sigimg" src="${furl(v)}" alt="Signature"></a>` : `<a href="${furl(v)}&dl=1">📎 ${esc(v.name)}</a>`) : esc(show(v));
+  const HK = [...new Set(R.flatMap(r => Object.keys(r.hidden || {})))];
   const bars = (rows, tot) => rows.map(([k, c]) => `<div class="bar"><span title="${esc(k)}">${esc(k)}</span><span class="t"><i style="width:${tot ? c / tot * 100 : 0}%"></i></span><span>${c} · ${tot ? Math.round(c / tot * 100) : 0}%</span></div>`).join('');
   const summary = f => { const vals = R.map(r => r.answers[f.id]).filter(v => v != null && v !== ''), got = vals.length;
     let body = `<p class="dim small">${got} of ${n} answered</p>`;
@@ -182,16 +190,17 @@ async function results() {
     else if (['rating', 'scale', 'number'].includes(f.type)) { const nums = vals.map(Number), avg = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0; body += `<div class="big">${nums.length ? avg.toFixed(1) : '–'}<small class="dim" style="font-size:16px"> average${f.type === 'rating' ? ` of ${f.max} ★` : ''}</small></div>`;
       if (f.type === 'scale' && f.min === 0 && f.max === 10 && nums.length) { const pro = nums.filter(x => x >= 9).length, det = nums.filter(x => x <= 6).length; body += `<p class="dim">NPS <b style="color:var(--ink)">${Math.round((pro - det) / nums.length * 100)}</b> · ${pro} promoters, ${det} detractors</p>`; }
       if (f.type !== 'number') { const c = {}; for (let k = f.type === 'rating' ? 1 : f.min; k <= f.max; k++) c[k] = 0; nums.forEach(v => c[v]++); body += bars(Object.entries(c).reverse(), got); } }
+    else if (f.type === 'file' || f.type === 'signature') body += `<div class="texts">${vals.slice(0, 50).map(v => `<p>${cell(f, v)}</p>`).join('') || '<p class="dim">No answers yet</p>'}</div>`;
     else body += `<div class="texts">${vals.slice(0, 50).map(v => `<p>${esc(show(v))}</p>`).join('') || '<p class="dim">No answers yet</p>'}</div>`;
     return `<div class="sum"><h3>${esc(f.label)}</h3>${body}</div>`; };
   $('#tab').innerHTML = `<div class="stats"><div class="stat"><b>${F.views || 0}</b><small>Views</small></div><div class="stat"><b>${n}</b><small>Answers</small></div><div class="stat"><b>${fin}%</b><small>Finished</small></div><div class="stat"><b>${avgT >= 60 ? Math.round(avgT / 60) + 'm' : avgT + 's'}</b><small>Average time</small></div></div>
     <div class="ph"><div class="tabs" style="margin:0;border:0"><a href="#" class="on" id="vs">Summary</a><a href="#" id="vt">All answers</a></div><span style="margin-left:auto"></span><button class="btn sm" id="csv" ${n ? '' : 'disabled'}>⬇ Download CSV</button></div><div id="rv"></div>`;
   const sumV = () => { $('#rv').innerHTML = n ? Q.map(summary).join('') : `<div class="empty"><h2>No answers yet</h2><p class="dim">Share your form and answers show up here as they come in.</p><br><a class="btn pri" href="/app/forms/${F.id}/share" data-nav>Share the form</a></div>`; };
-  const tblV = () => { $('#rv').innerHTML = `<div class="tblw"><table class="tbl"><thead><tr><th>When</th>${Q.map(f => `<th>${esc(f.label.slice(0, 40))}</th>`).join('')}<th></th></tr></thead><tbody>${R.map(r => `<tr><td>${new Date(r.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>${Q.map(f => `<td>${esc(show(r.answers[f.id]))}</td>`).join('')}<td><button class="btn sm ghost danger" data-dr="${r.id}" aria-label="Delete answer">🗑</button></td></tr>`).join('')}</tbody></table></div>`;
+  const tblV = () => { $('#rv').innerHTML = `<div class="tblw"><table class="tbl"><thead><tr><th>When</th>${Q.map(f => `<th>${esc(f.label.slice(0, 40))}</th>`).join('')}${HK.map(k => `<th>${esc(k)}</th>`).join('')}<th></th></tr></thead><tbody>${R.map(r => `<tr><td>${new Date(r.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>${Q.map(f => `<td>${cell(f, r.answers[f.id])}</td>`).join('')}${HK.map(k => `<td>${esc((r.hidden || {})[k] || '')}</td>`).join('')}<td><button class="btn sm ghost danger" data-dr="${r.id}" aria-label="Delete answer">🗑</button></td></tr>`).join('')}</tbody></table></div>`;
     $$('[data-dr]').forEach(b => b.onclick = async () => { if (!confirm('Delete this answer?')) return; await api('responses/' + b.dataset.dr, { method: 'DELETE' }); toast('Deleted'); results(); }); };
   $('#vs').onclick = e => { e.preventDefault(); $('#vs').classList.add('on'); $('#vt').classList.remove('on'); sumV(); };
   $('#vt').onclick = e => { e.preventDefault(); $('#vt').classList.add('on'); $('#vs').classList.remove('on'); tblV(); };
-  $('#csv').onclick = () => { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', rows = [['Submitted', ...Q.map(f => f.label)].map(q).join(','), ...R.map(r => [new Date(r.at).toISOString(), ...Q.map(f => show(r.answers[f.id]))].map(q).join(','))];
+  $('#csv').onclick = () => { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', rows = [['Submitted', ...Q.map(f => f.label), ...HK].map(q).join(','), ...R.map(r => [new Date(r.at).toISOString(), ...Q.map(f => { const v = r.answers[f.id]; return v && v.key ? furl(v) : show(v); }), ...HK.map(k => (r.hidden || {})[k] || '')].map(q).join(','))];
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv' })); a.download = F.title.replace(/[^\w ]+/g, '').trim().replace(/ +/g, '-').toLowerCase() + '-answers.csv'; a.click(); };
   sumV();
 }
@@ -201,8 +210,8 @@ async function billing() {
   if (q.get('paid')) { try { await api('billing/confirm', { body: { session: q.get('paid') } }); ME = (await api('me')).user; toast('Welcome to Pro! 🎉'); } catch (e) { toast(e.message); } history.replaceState(null, '', '/app/billing'); }
   const pro = INFO.plans.find(x => x.id === 'pro');
   shell('billing', `<div class="ph"><h1>Your plan</h1></div><div class="prices">
-    <div class="price ${ME.plan === 'free' ? 'pro' : ''}"><b>Free</b><div class="amt">${money(0)}</div><ul><li>3 forms</li><li>100 answers a month</li><li>All question types and logic</li></ul>${ME.plan === 'free' ? '<span class="pill">Your plan</span>' : ''}</div>
-    <div class="price ${ME.plan === 'pro' ? 'pro' : ''}"><b>Pro</b><div class="amt">${money(pro.price)}<small class="dim" style="font-size:16px">/month</small></div><ul><li>Unlimited forms</li><li>10,000 answers a month</li><li>No Formsmith branding</li><li>Email on every answer</li></ul>
+    <div class="price ${ME.plan === 'free' ? 'pro' : ''}"><b>Free</b><div class="amt">${money(0)}</div><ul><li>Unlimited forms and answers</li><li>All question types and logic</li><li>Uploads up to 10 MB, signatures</li></ul>${ME.plan === 'free' ? '<span class="pill">Your plan</span>' : ''}</div>
+    <div class="price ${ME.plan === 'pro' ? 'pro' : ''}"><b>Pro</b><div class="amt">${money(pro.price)}<small class="dim" style="font-size:16px">/month</small></div><ul><li>Everything in Free</li><li>No Formsmith branding</li><li>Webhooks</li><li>Uploads up to 50 MB</li></ul>
       ${ME.plan === 'pro' ? `<span class="pill">Your plan</span> <span class="dim small">until ${new Date(ME.planUntil).toLocaleDateString()}</span><br><br><button class="btn sm" id="cn">Cancel at the end of the month</button>` : `<button class="btn pri" id="up" style="width:100%">Upgrade to Pro</button>${INFO.payments ? '' : '<p class="dim small" style="margin-top:8px">Online payment is being set up.</p>'}`}</div></div>`);
   $('#up') && ($('#up').onclick = async () => { $('#up').disabled = true; try { location.href = (await api('billing/checkout', { body: {} })).url; } catch (e) { toast(e.message); $('#up').disabled = false; } });
   $('#cn') && ($('#cn').onclick = async () => { if (!confirm('Cancel Pro? You keep it until the end of this month.')) return; try { await api('billing/cancel', { body: {} }); toast('Pro ends at the end of this month'); } catch (e) { toast(e.message); } });
@@ -213,9 +222,12 @@ async function publicForm(slug) {
   let form; try { form = (await api('f/' + slug + '?view=1')).form; } catch (e) { $('#view').innerHTML = `<div class="fz" data-t="paper"><div class="stage"><div class="slide done"><div class="em">🔍</div><h1>This form doesn't exist</h1><p class="help">Check the link, or ask whoever sent it.</p></div></div></div>`; return; }
   document.title = form.title; const embed = new URLSearchParams(location.search).get('embed');
   const A = {}, t0 = Date.now(); let started = false, i = -1, dir = 1, err = '';
+  const qp = new URLSearchParams(location.search), HID = Object.fromEntries((form.hidden || []).map(k => [k, qp.get(k) || '']).filter(([, v]) => v));
+  // answer recall: {{2}} shows the answer to question 2
+  const pipe = t => esc(t).replace(/\{\{\s*(\d{1,3})\s*\}\}/g, (m0, n) => { const q = form.fields[+n - 1], v = q && A[q.id]; return v == null || v === '' ? '…' : esc(Array.isArray(v) ? v.join(', ') : v && v.name ? v.name : String(v)); });
   const qs = () => { const seen = [], idx = Object.fromEntries(form.fields.map((f, k) => [f.id, k])); let k = 0, g = 0;
     while (k < form.fields.length && g++ < 500) { const f = form.fields[k]; seen.push(f); const a = A[f.id], vals = Array.isArray(a) ? a : [a]; const r = (f.logic || []).find(r => vals.some(x => String(x ?? '').toLowerCase() === r.is.toLowerCase())); if (r) { if (r.to === 'end') break; if (idx[r.to] > k) { k = idx[r.to]; continue; } } k++; } return seen; };
-  const check = f => { const v = A[f.id], empty = v == null || v === '' || (Array.isArray(v) && !v.length); if (empty) return f.required ? 'Please fill this in' : '';
+  const check = f => { if (UP && UP[f.id]) return 'Please wait, still uploading'; const v = A[f.id], empty = v == null || v === '' || (Array.isArray(v) && !v.length); if (empty) return f.required ? 'Please fill this in' : '';
     if (f.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return 'Hmm… that email doesn\'t look right';
     if (f.type === 'phone' && !/^[+\d][\d\s().-]{5,}$/.test(v)) return 'Please enter a phone number';
     if (f.type === 'number') { if (!isFinite(+v)) return 'Please enter a number'; if (f.minV != null && +v < f.minV) return `The smallest number is ${f.minV}`; if (f.maxV != null && +v > f.maxV) return `The biggest number is ${f.maxV}`; } return ''; };
@@ -232,9 +244,33 @@ async function publicForm(slug) {
       case 'rating': return `<div class="stars">${Array.from({ length: f.max }, (_, j) => `<button class="star ${v >= j + 1 ? 'on' : ''}" data-st="${f.id}" data-v="${j + 1}" aria-label="${j + 1} star${j ? 's' : ''}">★</button>`).join('')}</div>`;
       case 'scale': return `<div class="scale">${Array.from({ length: f.max - f.min + 1 }, (_, j) => `<button class="${v === f.min + j ? 'on' : ''}" data-sc="${f.id}" data-v="${f.min + j}">${f.min + j}</button>`).join('')}</div>${f.lo || f.hi ? `<div class="scale-l"><span>${esc(f.lo)}</span><span>${esc(f.hi)}</span></div>` : ''}`;
       case 'statement': return '';
+      case 'file': return v && v.key ? `<div class="filebox"><span>📎 ${esc(v.name)} <small>(${v.size >= 1048576 ? (v.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(v.size / 1024)) + ' KB'})</small></span><button class="lnk" data-frm="${f.id}">Remove</button></div>`
+        : `<label class="filebox drop"><input type="file" data-file="${f.id}" hidden><span>📎 <b>Choose a file</b> or drop it here</span><small>Up to ${form.upload || 10} MB</small></label><div class="hint" data-fst="${f.id}"></div>`;
+      case 'signature': return v && v.key ? `<div class="filebox"><span>✍️ Signed</span><button class="lnk" data-frm="${f.id}">Sign again</button></div>`
+        : `<div class="sig"><canvas data-sig="${f.id}" width="600" height="200" aria-label="Sign here with your finger or mouse"></canvas><div class="sigbar"><span class="hint">Sign above</span><button class="lnk" data-sclr="${f.id}">Clear</button></div></div><div class="hint" data-fst="${f.id}"></div>`;
       default: return `<input type="${{ email: 'email', phone: 'tel', number: 'number', date: 'date' }[f.type] || 'text'}" data-in="${f.id}" value="${esc(v ?? '')}" placeholder="${esc(f.placeholder || { email: 'name@example.com', phone: '+44 7700 900123', number: 'Type a number' }[f.type] || 'Type your answer here…')}" ${f.type === 'number' ? 'inputmode="decimal"' : ''}>`;
     } };
+  const UP = {}; let rerender = () => {};
+  const upload = async (f, name, data) => { const st = $(`[data-fst="${f.id}"]`); UP[f.id] = true; st && (st.textContent = 'Uploading…');
+    try { const j = await api('f/' + slug + '/upload', { body: { field: f.id, name, data } }); A[f.id] = j.file; start(); return true; }
+    catch (e) { st && (st.textContent = '⚠ ' + e.message); return false; } finally { delete UP[f.id]; } };
+  const pickFile = async (f, file) => { if (!file) return; const lim = (form.upload || 10) * 1048576, st = $(`[data-fst="${f.id}"]`);
+    if (file.size > lim) { st && (st.textContent = `⚠ That file is ${(file.size / 1048576).toFixed(1)} MB. Files can be up to ${form.upload || 10} MB.`); return; }
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+    if (await upload(f, file.name, data)) rerender(); };
   const bind = (after) => {
+    $$('[data-file]').forEach(el => { const f = form.fields.find(x => x.id === el.dataset.file), box = el.closest('.filebox');
+      el.onchange = () => pickFile(f, el.files[0]);
+      box.ondragover = e => { e.preventDefault(); box.classList.add('over'); }; box.ondragleave = () => box.classList.remove('over');
+      box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); pickFile(f, e.dataTransfer.files[0]); }; });
+    $$('[data-frm]').forEach(b => b.onclick = e => { e.preventDefault(); delete A[b.dataset.frm]; rerender(); });
+    $$('[data-sig]').forEach(cv => { const f = form.fields.find(x => x.id === cv.dataset.sig), x = cv.getContext('2d'); let down = false, drawn = false, t;
+      const paper = () => { x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); }; paper(); x.lineWidth = 3; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#14122b'; // dark ink on white, so the saved signature reads anywhere
+      const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+      cv.onpointerdown = e => { down = true; cv.setPointerCapture(e.pointerId); x.beginPath(); x.moveTo(...pt(e)); clearTimeout(t); };
+      cv.onpointermove = e => { if (!down) return; x.lineTo(...pt(e)); x.stroke(); drawn = true; };
+      cv.onpointerup = () => { down = false; if (!drawn) return; clearTimeout(t); t = setTimeout(async () => { const st = $(`[data-fst="${f.id}"]`); if (await upload(f, 'signature.png', cv.toDataURL('image/png'))) st && (st.textContent = '✓ Signature saved'); }, 600); };
+      const clr = $(`[data-sclr="${f.id}"]`); clr && (clr.onclick = e => { e.preventDefault(); paper(); drawn = false; delete A[f.id]; const st = $(`[data-fst="${f.id}"]`); st && (st.textContent = ''); }); });
     $$('[data-in]').forEach(el => { const f = form.fields.find(x => x.id === el.dataset.in); el.oninput = () => { start(); A[f.id] = el.value; }; if (el.tagName === 'SELECT') el.onchange = () => { start(); A[f.id] = el.value; after && after(f, true); }; });
     $$('[data-op]').forEach(b => b.onclick = () => { start(); const f = form.fields.find(x => x.id === b.dataset.op), v = b.dataset.v;
       if (f.type === 'multi') { const a = [].concat(A[f.id] || []); A[f.id] = a.includes(v) ? a.filter(x => x !== v) : [...a, v]; b.classList.toggle('on'); after && after(f, false); }
@@ -246,7 +282,7 @@ async function publicForm(slug) {
   };
   let sending = false;
   const submit = async () => { if (sending) return; sending = true; const box = $('#sendb'); box && (box.textContent = 'Sending…');
-    try { const j = await api('f/' + slug, { body: { answers: A, secs: Math.round((Date.now() - t0) / 1000), website: ($('#hp') || {}).value || '' } });
+    try { const j = await api('f/' + slug, { body: { answers: A, hidden: HID, secs: Math.round((Date.now() - t0) / 1000), website: ($('#hp') || {}).value || '' } });
       if (j.redirect) { location.href = j.redirect; return; }
       root(`<div class="stage"><div class="slide done"><div class="em">🎉</div><h1>${esc(j.thanks || 'Thanks! Your answers have been sent.')}</h1>${form.branding ? '<p class="help" style="margin-top:22px">Make a form like this in a minute. <a href="/" style="color:var(--fac)">Try Formsmith free</a></p>' : ''}</div></div>`); }
     catch (e) { sending = false; if (e.field && form.layout === 'focus') { const k = qs().findIndex(f => f.id === e.field); if (k >= 0) { i = k; err = e.message; return draw(); } } if (box) box.textContent = form.button || 'Submit'; toast(e.message); } };
@@ -254,9 +290,9 @@ async function publicForm(slug) {
   if (!form.open) return root(`<div class="stage"><div class="slide done"><div class="em">🔒</div><h1>This form is closed</h1><p class="help">It isn't taking answers any more. Thanks for your interest!</p></div></div>`);
 
   if (form.layout === 'classic') {
-    const drawC = () => { const seen = new Set(qs().map(f => f.id));
+    const drawC = () => { rerender = () => { const y = scrollY; drawC(); scrollTo(0, y); }; const seen = new Set(qs().map(f => f.id));
       root(`<div class="classic"><h1 style="font-family:var(--fd);font-size:clamp(30px,4vw,44px);letter-spacing:-.02em">${esc(form.title)}</h1>${form.intro ? `<p class="help" style="color:var(--fmut);font-size:18px;margin-top:8px">${esc(form.intro)}</p>` : ''}
-        ${form.fields.filter(f => seen.has(f.id)).map((f, k) => `<div class="cq slide" style="animation:none" id="q_${f.id}"><h2>${esc(f.label)}${f.required ? ' <span class="rq">*</span>' : ''}</h2>${f.help ? `<p class="help">${esc(f.help)}</p>` : ''}<div class="ans">${answerUI(f, k)}</div><div class="ferr hidden" data-err="${f.id}"></div></div>`).join('')}
+        ${form.fields.filter(f => seen.has(f.id)).map((f, k) => `<div class="cq slide" style="animation:none" id="q_${f.id}"><h2>${pipe(f.label)}${f.required ? ' <span class="rq">*</span>' : ''}</h2>${f.help ? `<p class="help">${pipe(f.help)}</p>` : ''}<div class="ans">${answerUI(f, k)}</div><div class="ferr hidden" data-err="${f.id}"></div></div>`).join('')}
         <input id="hp" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div class="go"><button class="ok" id="sendb">${esc(form.button || 'Submit')}</button></div></div>`);
       bind((f, redraw) => { const before = [...seen].join(); const now = qs().map(x => x.id).join(); if (before !== now) { const y = scrollY; drawC(); scrollTo(0, y); } });
       $('#sendb').onclick = () => { let first = null; for (const f of qs()) { const e = check(f), box = $(`[data-err="${f.id}"]`); if (box) { box.textContent = e ? '⚠ ' + e : ''; box.classList.toggle('hidden', !e); } if (e && !first) first = f; }
@@ -265,12 +301,12 @@ async function publicForm(slug) {
   }
 
   // focus layout: welcome screen, then one question per screen
-  const draw = () => {
+  const draw = () => { rerender = draw;
     const list = qs(), f = list[i], total = list.length;
     if (i < 0) { return root(`<div class="stage"><div class="slide"><h1>${esc(form.title)}</h1>${form.intro ? `<p class="help">${esc(form.intro)}</p>` : ''}<div class="go"><button class="ok" id="nx">Start</button><span class="hint">press <b>Enter ↵</b></span></div><p class="hint" style="margin-top:16px">⏱ Takes about ${Math.max(1, Math.round(total * 12 / 60))} minute${total > 5 ? 's' : ''}</p></div></div>`), $('#nx').onclick = next, $('#nx').focus(); }
     const last = i === total - 1;
     root(`<div class="prog"><i style="width:${Math.round(i / total * 100)}%"></i></div><div class="stage"><div class="slide ${dir < 0 ? 'back' : ''}">
-      <div class="qno">${i + 1} →</div><h2>${esc(f.label)}${f.required ? ' <span class="rq">*</span>' : ''}</h2>${f.help ? `<p class="help">${esc(f.help)}</p>` : ''}
+      <div class="qno">${i + 1} →</div><h2>${pipe(f.label)}${f.required ? ' <span class="rq">*</span>' : ''}</h2>${f.help ? `<p class="help">${pipe(f.help)}</p>` : ''}
       <div class="ans">${answerUI(f, i)}</div>${err ? `<div class="ferr">⚠ ${esc(err)}</div>` : ''}<input id="hp" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
       <div class="go"><button class="ok" id="${last ? 'sendb' : 'nx'}">${last ? esc(form.button || 'Submit') : f.type === 'statement' ? 'Continue' : 'OK ✓'}</button><span class="hint">${f.type === 'long' ? 'press <b>Shift ⇧ + Enter ↵</b> for a new line' : 'press <b>Enter ↵</b>'}</span></div></div></div>
       <div class="nav2"><button id="pv" ${i <= 0 ? 'disabled' : ''} aria-label="Previous question">↑</button><button id="nv" ${last ? 'disabled' : ''} aria-label="Next question">↓</button></div>`);

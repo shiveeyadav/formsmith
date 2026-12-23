@@ -11,12 +11,14 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
 const RESEND = process.env.RESEND_API_KEY || '', MAIL_FROM = process.env.MAIL_FROM || 'Formsmith <onboarding@resend.dev>';
 const STRIPE = process.env.STRIPE_SECRET_KEY || '', CURRENCY = (process.env.CURRENCY || 'usd').toLowerCase();
-const PLANS = { free: { name: 'Free', price: 0, forms: 3, monthly: 100 }, pro: { name: 'Pro', price: +(process.env.PRO_PRICE || 19), forms: 1000, monthly: 10000 } };
-const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'statement'];
+// like Tally: forms and answers are unlimited on Free (fair use); Pro removes the branding and adds webhooks and bigger uploads
+const PLANS = { free: { name: 'Free', price: 0, forms: +(process.env.FREE_FORMS || 100000), monthly: +(process.env.FREE_MONTHLY || 100000), upload: 10 }, pro: { name: 'Pro', price: +(process.env.PRO_PRICE || 19), forms: 100000, monthly: 1000000, upload: 50 } };
+const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'file', 'signature', 'statement'];
+const FILES = path.join(DATA_DIR, 'files'); fs.mkdirSync(FILES, { recursive: true });
 
 // ---------- storage ----------
 const DB_FILE = path.join(DATA_DIR, 'db.json');
-let db = { users: {}, sessions: {}, forms: {}, responses: {} };
+let db = { users: {}, sessions: {}, forms: {}, responses: {}, files: {} };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; } catch (_) {}
 let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); }, 150); };
 const hash = (pw, salt = crypto.randomBytes(16).toString('hex')) => salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex');
@@ -52,6 +54,9 @@ function cleanForm(b, f = {}) {
   if (b.closeAt !== undefined) f.closeAt = b.closeAt ? Math.max(0, +new Date(b.closeAt) || 0) : 0;
   if (b.notify !== undefined) f.notify = !!b.notify;
   if (b.button !== undefined) f.button = clean(b.button, 40);
+  // hidden fields: values read from the link, e.g. ?source=newsletter
+  if (b.hidden !== undefined) f.hidden = [...new Set((Array.isArray(b.hidden) ? b.hidden : String(b.hidden).split(/[\s,]+/)).map(x => clean(x, 40).toLowerCase()).filter(x => /^[a-z][a-z0-9_]{0,39}$/.test(x)))].slice(0, 20);
+  if (b.webhook !== undefined) f.webhook = /^https:\/\/[^\s]+$/.test(b.webhook || '') ? clean(b.webhook, 500) : '';
   return f;
 }
 const TEMPLATES = {
@@ -79,6 +84,8 @@ function checkAnswer(f, v) {
     case 'rating': return Number.isInteger(+s) && +s >= 1 && +s <= f.max ? null : 'Please pick a rating.';
     case 'scale': return Number.isInteger(+s) && +s >= f.min && +s <= f.max ? null : 'Please pick a number.';
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(s) ? null : 'Please pick a date.';
+    case 'file': case 'signature': { const ok = v && typeof v === 'object' && db.files[v.key] && db.files[v.key].form === f.form && db.files[v.key].field === f.id;
+      return ok ? null : f.type === 'file' ? 'Please upload the file again.' : 'Please sign again.'; }
     default: return s.length <= (f.type === 'long' ? 10000 : 1000) ? null : 'That answer is too long.';
   }
 }
@@ -110,14 +117,14 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
-const pubForm = f => ({ slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), branding: planOf(db.users[f.owner]) !== 'pro' });
-const ownForm = f => ({ ...pubForm(f), id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
+const pubForm = f => ({ slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
+const ownForm = f => ({ ...pubForm(f), id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
   try {
     if (p.startsWith('/api/')) {
-      let raw = ''; for await (const c of req) { raw += c; if (raw.length > 2e6) return send(res, 413, { error: 'Too big' }); }
+      const maxBody = /\/upload$/.test(p) ? 72e6 : 2e6; let raw = ''; for await (const c of req) { raw += c; if (raw.length > maxBody) return send(res, 413, { error: 'That file is too big.' }); }
       let b = {}; try { b = raw ? JSON.parse(raw) : {}; } catch (_) { return send(res, 400, { error: 'Bad request' }); }
       let m; const M = (method, re) => req.method === method && (typeof re === 'string' ? p === re : (m = p.match(re)));
       const tok = (req.headers.authorization || '').replace(/^Bearer /, ''), s = db.sessions[tok], me = s && db.users[s.user];
@@ -136,6 +143,18 @@ http.createServer(async (req, res) => {
       // ----- public form -----
       if ((m = M('GET', /^\/api\/f\/([\w-]+)$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
         if (url.searchParams.get('view') === '1') { f.views = (f.views || 0) + 1; save(); } return send(res, 200, { form: pubForm(f) }); }
+      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/upload$/))) { // a file or a signature for one question; the answer then points at it
+        const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
+        if (!isOpen(f)) return send(res, 410, { error: 'This form is closed.' }); if (limited('up:' + ip, 60, 36e5)) return send(res, 429, { error: 'Too many uploads. Try again later.' });
+        const q = f.fields.find(x => x.id === b.field && (x.type === 'file' || x.type === 'signature')); if (!q) return send(res, 400, { error: 'Bad upload.' });
+        const mt = String(b.data || '').match(/^data:([\w/+.-]+);base64,(.*)$/); if (!mt) return send(res, 400, { error: 'That file could not be read.' });
+        const buf = Buffer.from(mt[2], 'base64'), lim = PLANS[planOf(db.users[f.owner])].upload;
+        if (!buf.length) return send(res, 400, { error: 'That file is empty.' }); if (buf.length > lim * 1048576) return send(res, 413, { error: `Files can be up to ${lim} MB.` });
+        if (q.type === 'signature' && mt[1] !== 'image/png') return send(res, 400, { error: 'Bad signature.' });
+        const key = id(12), name = q.type === 'signature' ? 'signature.png' : (clean(b.name, 120).replace(/[\\/:*?"<>|]+/g, '_') || 'file');
+        fs.mkdirSync(path.join(FILES, f.id), { recursive: true }); fs.writeFileSync(path.join(FILES, f.id, key), buf);
+        db.files[key] = { form: f.id, field: q.id, name, type: mt[1].slice(0, 100), size: buf.length, at: Date.now() }; save();
+        return send(res, 200, { file: { key, name, size: buf.length } }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)\/start$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]); if (f) { f.starts = (f.starts || 0) + 1; save(); } return send(res, 200, { ok: true }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)$/))) {
         const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
@@ -145,10 +164,19 @@ http.createServer(async (req, res) => {
         const owner = db.users[f.owner]; if (usage(owner) >= PLANS[planOf(owner)].monthly) return send(res, 402, { error: 'This form has reached its monthly answer limit. Please contact the form owner.' });
         const a = b.answers && typeof b.answers === 'object' ? b.answers : {}, out = {}, seen = path_(f, a);
         for (const q of seen) { if (q.type === 'statement') continue; let v = a[q.id]; if (typeof v === 'string') v = clean(v, 10000); if (Array.isArray(v)) v = v.map(x => clean(x, 300)).slice(0, 50);
-          const e = checkAnswer(q, v); if (e) return send(res, 400, { error: e, field: q.id }); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) out[q.id] = q.type === 'number' || q.type === 'rating' || q.type === 'scale' ? +v : v; }
-        const r = { id: id(8), form: f.id, at: Date.now(), answers: out, secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
+          if (q.type === 'file' || q.type === 'signature') { const k = v && typeof v === 'object' ? String(v.key || '') : ''; v = db.files[k] ? { key: k, name: db.files[k].name, size: db.files[k].size } : (v ? { key: '' } : undefined); }
+          q.form = f.id;
+          const e = checkAnswer(q, v); delete q.form; if (e) return send(res, 400, { error: e, field: q.id }); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) out[q.id] = q.type === 'number' || q.type === 'rating' || q.type === 'scale' ? +v : v; }
+        const hid = {}; for (const k of f.hidden || []) { const v = b.hidden && b.hidden[k]; if (v != null && v !== '') hid[k] = clean(v, 300); }
+        const r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
+        for (const v of Object.values(out)) if (v && v.key && db.files[v.key]) db.files[v.key].response = r.id;
         db.responses[r.id] = r; f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
         if (f.notify) mail(f.owner, `New answer: ${f.title}`, `<h2>${esc(f.title)}</h2>${f.fields.filter(q => q.id in out).map(q => `<p><b>${esc(q.label)}</b><br>${esc([].concat(out[q.id]).join(', '))}</p>`).join('')}<p><a href="${base(req)}/app/forms/${f.id}/results">See all answers</a></p>`);
+        if (f.webhook && planOf(owner) === 'pro') { // send the answer to the owner's own system (Zapier, Make, their server…)
+          const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid,
+            answers: f.fields.filter(q => q.id in out).map(q => ({ id: q.id, question: q.label, type: q.type, answer: out[q.id] && out[q.id].key ? `${base(req)}/files/${out[q.id].key}` : out[q.id] })) } };
+          fetch(f.webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Formsmith-Webhook' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
+            .then(x => { f.webhookStatus = x.status; save(); }).catch(e => { f.webhookStatus = 'error'; save(); }); }
         return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect });
       }
 
@@ -172,11 +200,11 @@ http.createServer(async (req, res) => {
         if (mine().length >= PLANS[planOf(me)].forms) return send(res, 402, { error: 'You have reached the forms on your plan.' });
         const c = { ...JSON.parse(JSON.stringify(f)), id: id(6), title: f.title + ' (copy)', created: Date.now(), updated: Date.now(), count: 0, views: 0, starts: 0 }; let slug; do slug = id(5).toLowerCase().replace(/[^a-z0-9]/g, 'x'); while (Object.values(db.forms).some(x => x.slug === slug)); c.slug = slug;
         db.forms[c.id] = c; save(); return send(res, 200, { form: ownForm(c) }); }
-      if ((m = M('DELETE', /^\/api\/forms\/([\w-]+)$/))) { const f = own(m[1]); if (!f) return send(res, 404, { error: 'Not found' }); delete db.forms[f.id]; for (const r of Object.values(db.responses)) if (r.form === f.id) delete db.responses[r.id]; save(); return send(res, 200, { ok: true }); }
+      if ((m = M('DELETE', /^\/api\/forms\/([\w-]+)$/))) { const f = own(m[1]); if (!f) return send(res, 404, { error: 'Not found' }); delete db.forms[f.id]; for (const r of Object.values(db.responses)) if (r.form === f.id) delete db.responses[r.id]; for (const [k, fl] of Object.entries(db.files)) if (fl.form === f.id) delete db.files[k]; fs.rmSync(path.join(FILES, f.id), { recursive: true, force: true }); save(); return send(res, 200, { ok: true }); }
       if ((m = M('GET', /^\/api\/forms\/([\w-]+)\/responses$/))) { const f = own(m[1]); if (!f) return send(res, 404, { error: 'Not found' });
         const rs = Object.values(db.responses).filter(r => r.form === f.id).sort((x, y) => y.at - x.at);
         return send(res, 200, { form: ownForm(f), responses: rs.slice(0, 5000) }); }
-      if ((m = M('DELETE', /^\/api\/responses\/([\w-]+)$/))) { const r = db.responses[m[1]], f = r && own(r.form); if (!f) return send(res, 404, { error: 'Not found' }); delete db.responses[r.id]; f.count = Math.max(0, (f.count || 1) - 1); save(); return send(res, 200, { ok: true }); }
+      if ((m = M('DELETE', /^\/api\/responses\/([\w-]+)$/))) { const r = db.responses[m[1]], f = r && own(r.form); if (!f) return send(res, 404, { error: 'Not found' }); delete db.responses[r.id]; for (const [k, fl] of Object.entries(db.files)) if (fl.response === r.id) { fs.rmSync(path.join(FILES, fl.form, k), { force: true }); delete db.files[k]; } f.count = Math.max(0, (f.count || 1) - 1); save(); return send(res, 200, { ok: true }); }
 
       // ----- plan -----
       if (M('POST', '/api/billing/checkout')) { if (!STRIPE) return send(res, 400, { error: 'Payments are not set up yet.' }); if (planOf(me) === 'pro') return send(res, 400, { error: 'You are already on Pro.' });
@@ -189,6 +217,12 @@ http.createServer(async (req, res) => {
       if (M('POST', '/api/billing/cancel')) { if (!me.sub) return send(res, 400, { error: 'No subscription.' }); try { await stripe('subscriptions/' + encodeURIComponent(me.sub), { cancel_at_period_end: 'true' }); me.cancelled = true; save(); return send(res, 200, { ok: true }); } catch (e) { return send(res, 502, { error: e.message }); } }
       return send(res, 404, { error: 'Not found' });
     }
+    // ----- uploaded files, for the form owner -----
+    const fm = p.match(/^\/files\/([\w-]+)$/); if (fm) { const fl = db.files[fm[1]], s = db.sessions[url.searchParams.get('t') || ''], fo = fl && db.forms[fl.form];
+      if (!fl || !s || !fo || fo.owner !== s.user) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found (sign in to Formsmith first)'); }
+      const safe = /^image\/(png|jpe?g|gif|webp)$/.test(fl.type);
+      res.writeHead(200, { 'Content-Type': safe ? fl.type : 'application/octet-stream', 'Content-Disposition': `${safe && !url.searchParams.get('dl') ? 'inline' : 'attachment'}; filename="${fl.name.replace(/"/g, '')}"`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+      return res.end(fs.readFileSync(path.join(FILES, fl.form, fm[1]))); }
     // ----- static -----
     let file = path.join(PUB, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(PUB) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUB, 'index.html');
@@ -197,3 +231,5 @@ http.createServer(async (req, res) => {
     res.end(gz ? zlib.gzipSync(body) : body);
   } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, { error: 'Something went wrong.' }); }
 }).listen(PORT, () => console.log('Formsmith on :' + PORT));
+// uploads that never became part of a sent answer are removed after a day
+setInterval(() => { let n = 0; for (const [k, fl] of Object.entries(db.files)) if (!fl.response && Date.now() - fl.at > 864e5) { fs.rmSync(path.join(FILES, fl.form, k), { force: true }); delete db.files[k]; n++; } if (n) save(); }, 36e5).unref();

@@ -37,9 +37,9 @@ with sync_playwright() as p:
         pg.click('#vt'); pg.wait_for_selector('.tbl'); ok(pg.locator('.tbl tbody tr').count()==3,tag+' answers table')
         with pg.expect_download() as d: pg.click('#csv')
         csv=open(d.value.path(),encoding='utf-8-sig').read(); ok('Ana Silva' in csv and csv.count('\n')>=3,tag+' CSV export')
-        # free plan limit: 3 forms
+        # free plan: unlimited forms (like Tally)
         for t in ['contact','feedback']: api('forms',{'template':t},tok)
-        r=api('forms',{'template':'job'},tok); ok(r.get('_s')==402,tag+' free plan stops at 3 forms')
+        r=api('forms',{'template':'job'},tok); ok('form' in r,tag+' free plan has no form limit')
         api('forms/'+F['id'],{'closed':True},tok,'PUT'); g=ctx.new_page(); g.goto(link); g.wait_for_selector('.done'); ok('closed' in g.text_content('.done'),tag+' closed form says so'); g.close()
         ok(not errs,tag+' no page errors '+str(errs[:3])); ctx.close()
     br.close()
