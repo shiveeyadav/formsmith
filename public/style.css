@@ -124,7 +124,7 @@ code.blk{display:block;background:var(--ink);color:#e8e4ff;border-radius:12px;pa
 .filebox.drop{flex-direction:column;align-items:flex-start;gap:4px}.filebox.over{border-style:solid}.filebox small{opacity:.7}
 .filebox:not(.drop){border-style:solid;cursor:default}
 .lnk{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;opacity:.85}
-.sig{max-width:600px}.sig canvas{width:100%;height:auto;aspect-ratio:3/1;border:2px solid currentColor;border-radius:14px;background:rgba(255,255,255,.06);touch-action:none;cursor:crosshair;display:block}
+.sig{max-width:600px}.sig canvas{width:100%;height:auto;aspect-ratio:3/1;border:2px solid currentColor;border-radius:14px;background:#fff;touch-action:none;cursor:crosshair;display:block}
 .sigbar{display:flex;justify-content:space-between;margin-top:6px}
 .sigimg{height:48px;background:#fff;border-radius:6px;border:1px solid #ddd}
 code{font-size:.92em;background:rgba(0,0,0,.06);padding:1px 5px;border-radius:5px}
