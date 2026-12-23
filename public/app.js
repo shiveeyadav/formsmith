@@ -22,6 +22,7 @@ async function route() {
   let m;
   if ((m = p.match(/^\/f\/([\w-]+)$/))) return publicForm(m[1]);
   if (p === '/login' || p === '/signup') return auth(p === '/signup');
+  if (p === '/forgot' || p === '/reset') return forgot();
   if (p.startsWith('/app')) {
     if (!token) return go('/login');
     try { ME = (await api('me')).user; } catch (_) { return; }
@@ -54,12 +55,23 @@ function landing() {
 }
 
 // ---------- sign in / up ----------
+function forgot() {
+  const t = new URLSearchParams(location.search).get('t'), reset = location.pathname === '/reset';
+  $('#view').innerHTML = `<div class="auth"><form class="box" id="ff">${LOGO}<h1>${reset ? 'Choose a new password' : 'Forgot your password?'}</h1><p class="dim">${reset ? 'At least 8 characters.' : 'Type the e-mail you signed up with. We will send you a link to choose a new password.'}</p>
+    ${reset ? '<label class="lb" for="fp">New password</label><input class="in" id="fp" type="password" required minlength="8" autocomplete="new-password">' : '<label class="lb" for="fe">Email</label><input class="in" id="fe" type="email" required autocomplete="email">'}
+    <div class="err hidden" id="ferr" role="alert"></div><p class="hidden" id="fok" role="status"></p><button class="btn pri big">${reset ? 'Save new password' : 'Send me a link'}</button>
+    <p class="dim small" style="margin-top:14px;text-align:center"><a href="/login" data-nav>Back to sign in</a></p></form></div>`;
+  $('#ff').onsubmit = async e => { e.preventDefault(); const b = $('#ff button'); b.disabled = true; $('#ferr').classList.add('hidden');
+    try { if (reset) { const j = await api('reset', { body: { t, password: $('#fp').value } }); token = j.token; localStorage.setItem('fs_token', token); go('/app'); }
+      else { await api('forgot', { body: { email: $('#fe').value } }); $('#fok').textContent = 'If that e-mail has an account, a link is on its way. Check your inbox (and spam) in a minute.'; $('#fok').classList.remove('hidden'); b.disabled = false; } }
+    catch (er) { $('#ferr').textContent = er.message; $('#ferr').classList.remove('hidden'); b.disabled = false; } };
+}
 function auth(up) {
   $('#view').innerHTML = `<div class="auth"><form class="box" id="af">${LOGO}<h1>${up ? 'Create your account' : 'Welcome back'}</h1><p class="dim">${up ? 'Free forever for small forms.' : 'Sign in to see your forms.'}</p>
     ${up ? '<label class="lb" for="an">Your name</label><input class="in" id="an" autocomplete="name">' : ''}
     <label class="lb" for="ae">Email</label><input class="in" id="ae" type="email" required autocomplete="email"><label class="lb" for="ap">Password</label><input class="in" id="ap" type="password" required minlength="${up ? 8 : 1}" autocomplete="${up ? 'new' : 'current'}-password" placeholder="${up ? 'At least 8 characters' : ''}">
     <div class="err hidden" id="aerr" role="alert"></div><button class="btn pri big">${up ? 'Create account' : 'Sign in'}</button>
-    <p class="dim small" style="margin-top:14px;text-align:center">${up ? 'Already have an account? <a href="/login" data-nav>Sign in</a>' : 'New here? <a href="/signup" data-nav>Create an account</a>'}</p></form></div>`;
+    <p class="dim small" style="margin-top:14px;text-align:center">${up ? 'Already have an account? <a href="/login" data-nav>Sign in</a>' : 'New here? <a href="/signup" data-nav>Create an account</a><br><a href="/forgot" data-nav>Forgot password?</a>'}</p></form></div>`;
   $('#af').onsubmit = async e => { e.preventDefault(); const b = $('#af button'); b.disabled = true;
     try { const j = await api(up ? 'register' : 'login', { body: { email: $('#ae').value, password: $('#ap').value, name: up ? $('#an').value : undefined } }); token = j.token; localStorage.setItem('fs_token', token); go('/app'); }
     catch (er) { $('#aerr').textContent = er.message; $('#aerr').classList.remove('hidden'); b.disabled = false; } };
