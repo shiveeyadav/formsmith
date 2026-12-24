@@ -67,6 +67,18 @@ function cleanForm(b, f = {}) {
   if (b.webhook !== undefined) f.webhook = /^https:\/\/[^\s]+$/.test(b.webhook || '') ? clean(b.webhook, 500) : '';
   return f;
 }
+// "Build with AI" like Tally AI: describe a form in plain words, get the questions. MiniMax (OpenAI-compatible) via MINIMAX_API_KEY.
+const MM_KEY = process.env.MINIMAX_API_KEY || '', MM_BASE = (process.env.MINIMAX_BASE_URL || 'https://api.minimax.io/v1').replace(/\/$/, ''), MM_MODEL = process.env.MINIMAX_MODEL || 'MiniMax-M3';
+async function aiForm(prompt) {
+  const sys = `You design short, friendly online forms. Reply with JSON only, no prose: {"title": string, "intro": string, "thanks": string, "fields": [ ... ]}.
+Each field: {"type": one of short|long|email|phone|number|url|date|choice|multi|dropdown|yesno|rating|scale|ranking|statement, "label": string, "help": string (optional), "required": boolean, "options": [strings] (only for choice|multi|dropdown|ranking), "max": 5 (rating), "min": 0, "max": 10 (scale)}.
+Rules: 3 to 12 questions; plain, warm wording; ask the name and email only when the form needs to reply to people; put the most important question first; options short.`;
+  const r = await fetch(MM_BASE + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + MM_KEY }, body: JSON.stringify({ model: MM_MODEL, temperature: 0.5, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }] }), signal: AbortSignal.timeout(60000) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.choices) throw new Error('The AI is not available right now. Try again in a minute.');
+  const txt = String(j.choices[0].message.content || '').replace(/<think>[\s\S]*?<\/think>/g, ''), m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('The AI gave an unexpected answer. Try describing the form again.');
+  const out = JSON.parse(m[0]); if (!Array.isArray(out.fields) || !out.fields.length) throw new Error('The AI did not suggest any questions. Try again with more detail.');
+  return { title: String(out.title || 'Untitled form').slice(0, 120), intro: String(out.intro || '').slice(0, 500), thanks: String(out.thanks || '').slice(0, 300), fields: out.fields.slice(0, 15).map(f => ({ ...f, type: TYPES.includes(f.type) && f.type !== 'payment' ? f.type : 'short' })) };
+}
 const TEMPLATES = {
   blank: { title: 'Untitled form', fields: [{ type: 'short', label: 'What is your name?', required: true }] },
   contact: { title: 'Contact us', intro: 'We usually reply within one working day.', fields: [{ type: 'short', label: 'Your name', required: true }, { type: 'email', label: 'Your email', required: true }, { type: 'dropdown', label: 'What is it about?', options: ['A question', 'A quote', 'Support', 'Something else'] }, { type: 'long', label: 'Your message', required: true }] },
@@ -155,7 +167,7 @@ http.createServer(async (req, res) => {
       let m; const M = (method, re) => req.method === method && (typeof re === 'string' ? p === re : (m = p.match(re)));
       const tok = (req.headers.authorization || '').replace(/^Bearer /, ''), s = db.sessions[tok], me = s && db.users[s.user];
 
-      if (M('GET', '/api/info')) return send(res, 200, { payments: !!STRIPE, currency: CURRENCY, plans: Object.entries(PLANS).map(([k, v]) => ({ id: k, ...v })), templates: Object.entries(TEMPLATES).map(([k, t]) => ({ id: k, title: t.title, n: t.fields.length })) });
+      if (M('GET', '/api/info')) return send(res, 200, { ai: !!MM_KEY, payments: !!STRIPE, currency: CURRENCY, plans: Object.entries(PLANS).map(([k, v]) => ({ id: k, ...v })), templates: Object.entries(TEMPLATES).map(([k, t]) => ({ id: k, title: t.title, n: t.fields.length })) });
       // forgot password: e-mail a one-hour link (same answer whether or not the account exists)
       if (M('POST', '/api/forgot')) {
         if (limited('forgot:' + ip, 5, 36e5)) return send(res, 429, { error: 'Too many tries. Wait a while and try again.' });
@@ -242,6 +254,16 @@ http.createServer(async (req, res) => {
         catch (e) { return send(res, 400, { error: 'Stripe did not accept this key: ' + e.message }); } }
       if (M('POST', '/api/logout')) { delete db.sessions[tok]; save(); return send(res, 200, { ok: true }); }
       if (M('GET', '/api/forms')) return send(res, 200, { forms: mine().map(ownForm) });
+      if (M('POST', '/api/forms/ai')) {
+        if (!MM_KEY) return send(res, 400, { error: 'AI form building is not switched on yet.' });
+        if (mine().length >= PLANS[planOf(me)].forms) return send(res, 402, { error: `The Free plan has ${PLANS.free.forms} forms. Delete one or upgrade to Pro for unlimited forms.` });
+        const prompt = clean(b.prompt, 1000); if (prompt.length < 8) return send(res, 400, { error: 'Describe the form in a sentence or two.' });
+        if (limited('ai:' + me.email, 20, 36e5)) return send(res, 429, { error: 'That is a lot of AI forms in an hour. Try again later.' });
+        let t; try { t = await aiForm(prompt); } catch (e) { return send(res, 502, { error: e.message }); }
+        const f = cleanForm({ ...t, layout: 'focus', theme: b.theme || 'ink', thanks: t.thanks || 'Thanks! Your answers have been sent.', button: '' }, { id: id(6), owner: me.email, created: Date.now(), updated: Date.now(), count: 0 });
+        let slug; do slug = id(5).toLowerCase().replace(/[^a-z0-9]/g, 'x'); while (Object.values(db.forms).some(x => x.slug === slug)); f.slug = slug;
+        db.forms[f.id] = f; save(); return send(res, 200, { form: ownForm(f) });
+      }
       if (M('POST', '/api/forms')) {
         if (mine().length >= PLANS[planOf(me)].forms) return send(res, 402, { error: `The Free plan has ${PLANS.free.forms} forms. Delete one or upgrade to Pro for unlimited forms.` });
         const t = TEMPLATES[b.template] || TEMPLATES.blank, f = cleanForm({ ...JSON.parse(JSON.stringify(t)), layout: 'focus', theme: b.theme || 'ink', thanks: 'Thanks! Your answers have been sent.', button: '' }, { id: id(6), owner: me.email, created: Date.now(), updated: Date.now(), count: 0 });

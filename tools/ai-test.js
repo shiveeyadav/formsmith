@@ -1,0 +1,21 @@
+// "Build with AI": fake MiniMax returns a form as JSON; the server cleans it into a real form.
+const { spawn } = require('child_process'), http = require('http'), fs = require('fs');
+const PORT = 3997, B = 'http://127.0.0.1:' + PORT; let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+let reply = '<think>planning</think>Here you go: {"title":"Yoga class booking","intro":"Book your spot.","thanks":"See you on the mat!","fields":[{"type":"short","label":"Your name","required":true},{"type":"email","label":"Your email","required":true},{"type":"choice","label":"Which class?","options":["Morning flow","Evening calm"],"required":true},{"type":"payment","label":"sneaky"},{"type":"weird","label":"Any injuries?"}]}';
+const mm = http.createServer((q, r) => { let b = ''; q.on('data', c => b += c); q.on('end', () => { r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify({ choices: [{ message: { content: reply } }] })); }); }).listen(4989);
+fs.rmSync('/tmp/fsai', { recursive: true, force: true });
+const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, DATA_DIR: '/tmp/fsai', MINIMAX_API_KEY: 'x', MINIMAX_BASE_URL: 'http://127.0.0.1:4989' }, stdio: 'ignore' });
+const j = async (p, b, t) => { const r = await fetch(B + '/api/' + p, { method: b ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
+(async () => { await new Promise(r => setTimeout(r, 800));
+  let r = await j('info'); ok(r.d.ai === true, 'info says AI is on');
+  const T = (await j('register', { email: 'ai@x.com', password: 'secret123', name: 'A' })).d.token;
+  r = await j('forms/ai', { prompt: 'hi' }, T); ok(r.s === 400, 'too short a description refused');
+  r = await j('forms/ai', { prompt: 'Booking form for my yoga class with name, email and class' }, T); const f = r.d.form;
+  ok(r.s === 200 && f.title === 'Yoga class booking' && f.fields.length === 5, 'form built from the AI answer');
+  ok(f.fields[2].type === 'choice' && f.fields[2].options.length === 2, 'choice question kept with options');
+  ok(!f.fields.some(x => x.type === 'payment') && f.fields[4].type === 'short', 'payment and unknown types made safe');
+  ok(f.thanks === 'See you on the mat!', 'thank-you text kept');
+  r = await j('f/' + f.slug); ok(r.s === 200 && r.d.form.fields.length === 5, 'public form works');
+  reply = 'sorry, no'; r = await j('forms/ai', { prompt: 'Another form about things' }, T); ok(r.s === 502, 'bad AI answer → clear error');
+  console.log(`\n${pass} passed, ${fail} failed`); srv.kill(); mm.close(); process.exit(fail ? 1 : 0);
+})();
