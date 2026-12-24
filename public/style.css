@@ -134,3 +134,9 @@ code{font-size:.92em;background:rgba(0,0,0,.06);padding:1px 5px;border-radius:5p
 .score{display:flex;align-items:baseline;justify-content:center;gap:8px;margin:6px 0 4px}.score b{font-size:64px;line-height:1}.score span{font-size:24px;opacity:.7}
 
 .aibox{background:linear-gradient(135deg,#f4f0ff,#eef6ff);border:1.5px solid #d9d0ff;border-radius:14px;padding:14px;margin:8px 0}.aibox textarea{margin:6px 0 10px}
+
+/* calculator */
+.cvals{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px}.cval{display:flex;align-items:center;gap:8px}.cval span{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cval input{width:90px}
+.calcset{background:#f6f4ff;border-radius:10px;padding:10px;margin-top:8px}
+.calcpill{position:fixed;right:16px;top:16px;z-index:5;background:var(--fac,#222);color:var(--fon,#fff);padding:10px 16px;border-radius:999px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.18)}.calcpill b{font-size:18px;margin-left:6px}
+.score.calc{flex-direction:column;align-items:center;gap:2px}.score.calc span{font-size:16px;opacity:.75}

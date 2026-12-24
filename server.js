@@ -38,6 +38,9 @@ function cleanField(f, i) {
   if (type === 'ranking') { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 20); if (o.options.length < 2) o.options = ['First thing', 'Second thing', 'Third thing']; }
   if (type === 'payment') { o.amount = Math.max(0.5, Math.min(100000, Math.round((+f.amount || 10) * 100) / 100)); o.currency = ['usd', 'gbp', 'eur', 'inr', 'cad', 'aud'].includes(f.currency) ? f.currency : 'usd'; o.required = true; }
   if (['choice', 'dropdown', 'yesno'].includes(type) && f.correct != null && f.correct !== '') { const c = clean(f.correct, 120); if (type === 'yesno' ? ['Yes', 'No'].includes(c) : (o.options || []).includes(c)) o.correct = c; }
+  // calculator: each option can be worth a number; number, rating and scale answers can be multiplied
+  if (['choice', 'multi', 'dropdown', 'yesno'].includes(type) && f.points && typeof f.points === 'object') { const ok = type === 'yesno' ? ['Yes', 'No'] : o.options; const p = {}; for (const [k, v] of Object.entries(f.points)) if (ok.includes(k) && v !== '' && v != null && isFinite(+v) && +v !== 0) p[k] = Math.round(+v * 100) / 100; if (Object.keys(p).length) o.points = p; }
+  if (['number', 'rating', 'scale'].includes(type) && f.mul !== '' && f.mul != null && isFinite(+f.mul) && +f.mul !== 0) o.mul = Math.round(+f.mul * 10000) / 10000;
   if (type === 'rating') o.max = [3, 5, 10].includes(+f.max) ? +f.max : 5;
   if (type === 'scale') { o.min = +f.min === 1 ? 1 : 0; o.max = Math.max(o.min + 2, Math.min(10, +f.max || 10)); o.lo = clean(f.lo, 40); o.hi = clean(f.hi, 40); }
   if (type === 'number') { if (f.minV !== '' && f.minV != null && isFinite(+f.minV)) o.minV = +f.minV; if (f.maxV !== '' && f.maxV != null && isFinite(+f.maxV)) o.maxV = +f.maxV; }
@@ -61,6 +64,7 @@ function cleanForm(b, f = {}) {
   if (b.notify !== undefined) f.notify = !!b.notify;
   if (b.button !== undefined) f.button = clean(b.button, 40);
   // hidden fields: values read from the link, e.g. ?source=newsletter
+  if (b.calc !== undefined) { const c = b.calc || {}; f.calc = c.on ? { on: true, label: clean(c.label, 40) || 'Total', prefix: clean(c.prefix, 6), suffix: clean(c.suffix, 12), base: isFinite(+c.base) ? Math.round(+c.base * 100) / 100 : 0 } : null; }
   if (b.hidden !== undefined) f.hidden = [...new Set((Array.isArray(b.hidden) ? b.hidden : String(b.hidden).split(/[\s,]+/)).map(x => clean(x, 40).toLowerCase()).filter(x => /^[a-z][a-z0-9_]{0,39}$/.test(x)))].slice(0, 20);
   if (b.quiz !== undefined) f.quiz = !!b.quiz;
   if (typeof b.password === 'string') { const pw = String(b.password || ''); f.pw = pw ? hash(pw.slice(0, 100)) : ''; }
@@ -136,6 +140,11 @@ async function mail(to, subject, html) { if (!RESEND || !to) return; try { await
 // payments inside a form: the form owner connects their own Stripe account; the person filling it in pays the owner directly
 async function ownerStripe(u, p, form) { const r = await fetch((process.env.STRIPE_API || 'https://api.stripe.com/v1/') + p, { method: form ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + u.stripeKey, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) }, body: form ? new URLSearchParams(form) : undefined, signal: AbortSignal.timeout(15000) });
   const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || 'Stripe error'); return j; }
+function calcOf(f, out) { const c = f.calc; if (!c || !c.on) return null; let t = c.base || 0;
+  for (const q of f.fields) { const a = out[q.id]; if (a == null || a === '') continue;
+    if (q.points) for (const x of [].concat(a)) t += q.points[x] || 0;
+    if (q.mul && isFinite(+a)) t += +a * q.mul; }
+  t = Math.round(t * 100) / 100; return { label: c.label, value: t, text: (c.prefix || '') + t.toLocaleString('en-US', { maximumFractionDigits: 2 }) + (c.suffix ? ' ' + c.suffix : '') }; }
 const scoreOf = (f, out) => { const qs = f.fields.filter(q => q.correct != null); return { score: qs.filter(q => out[q.id] === q.correct).length, max: qs.length }; };
 const unlocked = (f, pw) => !f.pw || (pw && checkPw(String(pw).slice(0, 100), f.pw));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -144,26 +153,38 @@ function finish(f, r, owner, out, hid, req, res) {
         db.responses[r.id] = r; f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
         if (f.notify) mail(f.owner, `New answer: ${f.title}`, `<h2>${esc(f.title)}</h2>${f.fields.filter(q => q.id in out).map(q => `<p><b>${esc(q.label)}</b><br>${esc([].concat(out[q.id]).join(', '))}</p>`).join('')}<p><a href="${base(req)}/app/forms/${f.id}/results">See all answers</a></p>`);
         if (f.webhook && planOf(owner) === 'pro') { // send the answer to the owner's own system (Zapier, Make, their server…)
-          const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid,
+          const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid, ...(r.calc != null ? { calculation: { label: f.calc ? f.calc.label : 'Total', value: r.calc } } : {}),
             answers: f.fields.filter(q => q.id in out).map(q => ({ id: q.id, question: q.label, type: q.type, answer: out[q.id] && out[q.id].key ? `${base(req)}/files/${out[q.id].key}` : out[q.id] })) } };
           fetch(f.webhook, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Formsmith-Webhook' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
             .then(x => { f.webhookStatus = x.status; save(); }).catch(e => { f.webhookStatus = 'error'; save(); }); }
-        return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}) });
+        return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}), ...(r.calc != null && f.calc ? { calc: calcOf(f, r.answers) } : {}) });
 }
 // ---------- http ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+// Custom domains (Pro): the owner's forms on their own domain, e.g. forms.theirsite.com. Shipvolta adds the domain
+// and the HTTPS certificate through its API (SHIPVOLTA_API_KEY from the app page) and tells us the domain in X-Shipvolta-Domain.
+const SV_KEY = process.env.SHIPVOLTA_API_KEY || '', SV_API = (process.env.SHIPVOLTA_API || 'https://shipvolta.com/api/v1/').replace(/\/?$/, '/');
+async function sv(method, path, body) { const r = await fetch(SV_API + path, { method, headers: { Authorization: 'Bearer ' + SV_KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(50000) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || 'The domain service did not answer. Try again.'), { status: r.status }); return j; }
+const domainOwner = req => { const h = String(req.headers['x-shipvolta-domain'] || '').toLowerCase().replace(/:\d+$/, ''); if (!h) return null; return Object.values(db.users).find(u => u.domain && u.domain.name === h && u.domain.status === 'active') || null; };
+const domOut = u => u.domain ? { name: u.domain.name, status: u.domain.status, error: u.domain.error || null, records: u.domain.records || [], home: u.domain.home || '' } : null;
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
-const pubForm = f => ({ quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
+const pubForm = f => ({ calc: f.calc && f.calc.on ? f.calc : null, quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
 const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
   try {
+    const DO = domainOwner(req);
+    if (DO && !p.startsWith('/api/f/') && !p.startsWith('/f/') && !/\.(js|css|svg|png|ico|webp|woff2?)$/.test(p) && p !== '/api/info') { // only the owner's forms live on their domain
+      const home = DO.domain.home && Object.values(db.forms).find(f => f.slug === DO.domain.home && f.owner === DO.email) || Object.values(db.forms).filter(f => f.owner === DO.email).sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+      res.writeHead(302, { Location: p === '/' && home ? '/f/' + home.slug : (PUBLIC_URL || 'https://formsmith.shipvolta.com') + (p === '/' ? '' : p) }); return res.end(); }
     if (p.startsWith('/api/')) {
       const maxBody = /\/upload$/.test(p) ? 72e6 : 2e6; let raw = ''; for await (const c of req) { raw += c; if (raw.length > maxBody) return send(res, 413, { error: 'That file is too big.' }); }
       let b = {}; try { b = raw ? JSON.parse(raw) : {}; } catch (_) { return send(res, 400, { error: 'Bad request' }); }
+      const fslug = sl => { const f = Object.values(db.forms).find(x => x.slug === sl); return f && (!DO || f.owner === DO.email) ? f : undefined; };
       let m; const M = (method, re) => req.method === method && (typeof re === 'string' ? p === re : (m = p.match(re)));
       const tok = (req.headers.authorization || '').replace(/^Bearer /, ''), s = db.sessions[tok], me = s && db.users[s.user];
 
@@ -195,11 +216,11 @@ http.createServer(async (req, res) => {
       }
 
       // ----- public form -----
-      if ((m = M('GET', /^\/api\/f\/([\w-]+)$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
+      if ((m = M('GET', /^\/api\/f\/([\w-]+)$/))) { const f = fslug(m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
         if (!unlocked(f, req.headers['x-form-password'])) { if (req.headers['x-form-password'] && limited('fpw:' + ip, 20, 6e5)) return send(res, 429, { error: 'Too many tries. Wait a few minutes.' }); return send(res, 401, { locked: true, title: f.title, theme: f.theme, error: req.headers['x-form-password'] ? 'Wrong password.' : 'This form is protected.' }); }
         if (url.searchParams.get('view') === '1') { f.views = (f.views || 0) + 1; save(); } return send(res, 200, { form: pubForm(f) }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)\/upload$/))) { // a file or a signature for one question; the answer then points at it
-        const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
+        const f = fslug(m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
         if (!isOpen(f)) return send(res, 410, { error: 'This form is closed.' }); if (limited('up:' + ip, 60, 36e5)) return send(res, 429, { error: 'Too many uploads. Try again later.' });
         const q = f.fields.find(x => x.id === b.field && (x.type === 'file' || x.type === 'signature')); if (!q) return send(res, 400, { error: 'Bad upload.' });
         const mt = String(b.data || '').match(/^data:([\w/+.-]+);base64,(.*)$/); if (!mt) return send(res, 400, { error: 'That file could not be read.' });
@@ -210,9 +231,9 @@ http.createServer(async (req, res) => {
         fs.mkdirSync(path.join(FILES, f.id), { recursive: true }); fs.writeFileSync(path.join(FILES, f.id, key), buf);
         db.files[key] = { form: f.id, field: q.id, name, type: mt[1].slice(0, 100), size: buf.length, at: Date.now() }; save();
         return send(res, 200, { file: { key, name, size: buf.length } }); }
-      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/start$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]); if (f) { f.starts = (f.starts || 0) + 1; save(); } return send(res, 200, { ok: true }); }
+      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/start$/))) { const f = fslug(m[1]); if (f) { f.starts = (f.starts || 0) + 1; save(); } return send(res, 200, { ok: true }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)$/))) {
-        const f = Object.values(db.forms).find(x => x.slug === m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
+        const f = fslug(m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
         if (!isOpen(f)) return send(res, 410, { error: 'This form is closed and no longer takes answers.' });
         if (b.website) return send(res, 200, { ok: true }); // bots fill the hidden field
         if (!unlocked(f, b.password)) return send(res, 401, { error: 'This form is protected.' });
@@ -225,7 +246,7 @@ http.createServer(async (req, res) => {
           const e = checkAnswer(q, v); delete q.form; if (e) return send(res, 400, { error: e, field: q.id }); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) out[q.id] = q.type === 'number' || q.type === 'rating' || q.type === 'scale' ? +v : v; }
         const hid = {}; for (const k of f.hidden || []) { const v = b.hidden && b.hidden[k]; if (v != null && v !== '') hid[k] = clean(v, 300); }
         const pay = seen.find(q => q.type === 'payment'), sc = f.quiz ? scoreOf(f, out) : null;
-        const r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(sc ? { score: sc.score, max: sc.max } : {}), ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
+        const cl = calcOf(f, out), r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(sc ? { score: sc.score, max: sc.max } : {}), ...(cl ? { calc: cl.value } : {}), ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
         for (const v of Object.values(out)) if (v && v.key && db.files[v.key]) db.files[v.key].response = r.id;
         if (pay) { // hold the answer until the payment is made on the owner's Stripe
           if (!owner.stripeKey) return send(res, 400, { error: 'This form cannot take payments right now. Please contact its owner.' });
@@ -236,8 +257,8 @@ http.createServer(async (req, res) => {
           catch (e) { delete db.responses[r.id]; save(); return send(res, 502, { error: 'Payment could not start: ' + e.message }); } }
         return finish(f, r, owner, out, hid, req, res);
       }
-      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/paid$/))) { const f = Object.values(db.forms).find(x => x.slug === m[1]), r = f && db.responses[clean(b.response, 20)]; if (!r || r.form !== f.id) return send(res, 404, { error: 'Answer not found.' });
-        if (r.status !== 'pending') return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}) });
+      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/paid$/))) { const f = fslug(m[1]), r = f && db.responses[clean(b.response, 20)]; if (!r || r.form !== f.id) return send(res, 404, { error: 'Answer not found.' });
+        if (r.status !== 'pending') return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}), ...(r.calc != null && f.calc ? { calc: calcOf(f, r.answers) } : {}) });
         const owner = db.users[f.owner]; try { const cs = await ownerStripe(owner, 'checkout/sessions/' + encodeURIComponent(r.checkout)); if (cs.payment_status !== 'paid' || (cs.metadata || {}).response !== r.id) return send(res, 402, { error: 'The payment has not gone through yet.' });
           r.status = 'paid'; r.paid = { amount: cs.amount_total / 100, currency: cs.currency, pi: cs.payment_intent }; return finish(f, r, owner, r.answers, r.hidden || {}, req, res); } catch (e) { return send(res, 502, { error: e.message }); }
       }
@@ -246,7 +267,20 @@ http.createServer(async (req, res) => {
       await refreshPlan(me);
       const mine = () => Object.values(db.forms).filter(f => f.owner === me.email).sort((x, y) => y.updated - x.updated);
       const own = fid => { const f = db.forms[fid]; return f && f.owner === me.email ? f : null; };
-      if (M('GET', '/api/me')) return send(res, 200, { user: { email: me.email, name: me.name, plan: planOf(me), planUntil: me.planUntil || 0, usage: usage(me), limits: PLANS[planOf(me)], pay: { connected: !!me.stripeKey, test: /_test_/.test(me.stripeKey || ''), account: me.stripeAccount || '' } } });
+      if (M('GET', '/api/me')) return send(res, 200, { user: { domain: me.domain && me.domain.status === 'active' ? me.domain.name : null, email: me.email, name: me.name, plan: planOf(me), planUntil: me.planUntil || 0, usage: usage(me), limits: PLANS[planOf(me)], pay: { connected: !!me.stripeKey, test: /_test_/.test(me.stripeKey || ''), account: me.stripeAccount || '' } } });
+      if (M('GET', '/api/me/domain')) return send(res, 200, { available: !!SV_KEY, domain: domOut(me) });
+      if (M('POST', '/api/me/domain')) { if (!SV_KEY) return send(res, 400, { error: 'Custom domains are not switched on on this server yet.' }); if (planOf(me) !== 'pro') return send(res, 402, { error: 'Custom domains are part of Pro.' });
+        const d = clean(b.domain, 253).toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/\.$/, ''); if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) return send(res, 400, { error: 'Enter a domain like forms.yoursite.com' });
+        if (Object.values(db.users).some(u => u !== me && u.domain && u.domain.name === d)) return send(res, 400, { error: 'That domain is already in use.' });
+        if (me.domain) { try { await sv('DELETE', 'domains/' + encodeURIComponent(me.domain.name)); } catch (_) {} }
+        try { const j = await sv('POST', 'domains', { domain: d }); me.domain = { name: d, status: j.domain.status, records: j.domain.records, error: null }; save(); return send(res, 200, { domain: domOut(me) }); }
+        catch (e) { me.domain = null; save(); return send(res, e.status === 400 ? 400 : 502, { error: e.message }); } }
+      if (M('POST', '/api/me/domain/verify')) { if (!me.domain) return send(res, 400, { error: 'Add a domain first.' });
+        try { const j = await sv('POST', 'domains/' + encodeURIComponent(me.domain.name) + '/verify'); Object.assign(me.domain, { status: j.domain.status, error: j.domain.error || null, records: j.domain.records }); save(); return send(res, 200, { domain: domOut(me) }); }
+        catch (e) { return send(res, 502, { error: e.message }); } }
+      if (M('PUT', '/api/me/domain')) { if (!me.domain) return send(res, 400, { error: 'Add a domain first.' }); const h = clean(b.home, 40); if (h && !Object.values(db.forms).some(f => f.slug === h && f.owner === me.email)) return send(res, 400, { error: 'Pick one of your forms.' });
+        me.domain.home = h; save(); return send(res, 200, { domain: domOut(me) }); }
+      if (M('DELETE', '/api/me/domain')) { if (me.domain) { try { await sv('DELETE', 'domains/' + encodeURIComponent(me.domain.name)); } catch (_) {} } me.domain = null; save(); return send(res, 200, { domain: null }); }
       if (M('POST', '/api/me/stripe')) { const k = String(b.key || '').trim();
         if (!k) { delete me.stripeKey; delete me.stripeAccount; save(); return send(res, 200, { ok: true }); }
         if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{10,}$/.test(k)) return send(res, 400, { error: 'That does not look like a Stripe secret key. It starts with sk_live_ or rk_live_.' });
