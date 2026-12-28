@@ -23,6 +23,7 @@ async function route() {
   let m;
   if ((m = p.match(/^\/f\/([\w-]+)$/))) return publicForm(m[1]);
   if (p === '/login' || p === '/signup') return auth(p === '/signup');
+  if (p === '/templates') return gallery();
   if (p === '/forgot' || p === '/reset') return forgot();
   if (p.startsWith('/app')) {
     if (!token) return go('/login');
@@ -37,7 +38,7 @@ async function route() {
 // ---------- landing ----------
 function landing() {
   const pro = (INFO.plans || []).find(x => x.id === 'pro') || { price: 19 };
-  $('#view').innerHTML = `<header class="top">${LOGO}<nav><a class="btn ghost hide-s" href="#pricing">Pricing</a>${token ? '<a class="btn pri" href="/app" data-nav>My forms</a>' : '<a class="btn ghost" href="/login" data-nav>Sign in</a><a class="btn pri" href="/signup" data-nav>Start free</a>'}</nav></header>
+  $('#view').innerHTML = `<header class="top">${LOGO}<nav><a class="btn ghost hide-s" href="/templates" data-nav>Templates</a><a class="btn ghost hide-s" href="#pricing">Pricing</a>${token ? '<a class="btn pri" href="/app" data-nav>My forms</a>' : '<a class="btn ghost" href="/login" data-nav>Sign in</a><a class="btn pri" href="/signup" data-nav>Start free</a>'}</nav></header>
   <section class="hero"><div><h1>Forms people <mark>actually</mark> enjoy filling in</h1><p>Ask one question at a time, like a conversation. More people finish your forms, and every answer lands in one tidy place.</p>
     <a class="btn pri big" href="${token ? '/app' : '/signup'}" data-nav>Make a form, it's free</a><p class="dim small" style="margin-top:12px">No card needed. Unlimited forms and answers, free.</p></div>
     <div class="demo" id="demo"><i class="pb"></i><span class="dn">2 →</span><h2>How did you hear about us?</h2><div class="ch"><b>A</b>A friend told me</div><div class="ch"><b>B</b>Instagram</div><div class="ch"><b>C</b>Google search</div><div class="ch"><b>D</b>Somewhere else</div></div></section>
@@ -47,7 +48,7 @@ function landing() {
     <div class="tile"><div class="em">🎨</div><h3>Themes</h3><p>Six looks to match your brand, plus a classic all-on-one-page layout if you prefer.</p></div>
     <div class="tile"><div class="em">📊</div><h3>Answers summarised</h3><p>Charts for every question, the average for ratings, completion rate, and a table you can export to Excel.</p></div>
     <div class="tile"><div class="em">🔗</div><h3>Share anywhere</h3><p>A short link for WhatsApp and email, or embed the form right on your own website.</p></div>
-    <div class="tile"><div class="em">⚡</div><h3>Ready-made templates</h3><p>Contact, feedback, RSVP, job application, order request and customer satisfaction, ready in one click.</p></div></div></section>
+    <div class="tile"><div class="em">⚡</div><h3>Ready-made templates</h3><p>Contact, feedback, RSVP, job application, event sign-up, quizzes, donations and more, ready in one click. <a href="/templates" data-nav>See all templates</a></p></div></div></section>
   <section class="band" id="pricing"><h2 class="t">Simple pricing</h2><div class="prices">
     <div class="price"><b>Free</b><div class="amt">${money(0)}</div><ul><li>Unlimited forms</li><li>Unlimited answers</li><li>All question types and logic</li><li>File uploads up to 10 MB and signatures</li><li>Hidden fields and answer recall</li><li>CSV export and email alerts</li></ul><a class="btn" href="/signup" data-nav style="width:100%">Start free</a></div>
     <div class="price pro"><b>Pro</b><div class="amt">${money(pro.price)}<small class="dim" style="font-size:16px">/month</small></div><ul><li>Everything in Free</li><li>Remove "Made with Formsmith"</li><li>Webhooks to Zapier, Make or your own system</li><li>File uploads up to 50 MB</li></ul><a class="btn pri" href="${token ? '/app/billing' : '/signup'}" data-nav style="width:100%">Go Pro</a></div></div></section>
@@ -74,8 +75,24 @@ function auth(up) {
     <div class="err hidden" id="aerr" role="alert"></div><button class="btn pri big">${up ? 'Create account' : 'Sign in'}</button>
     <p class="dim small" style="margin-top:14px;text-align:center">${up ? 'Already have an account? <a href="/login" data-nav>Sign in</a>' : 'New here? <a href="/signup" data-nav>Create an account</a><br><a href="/forgot" data-nav>Forgot password?</a>'}</p></form></div>`;
   $('#af').onsubmit = async e => { e.preventDefault(); const b = $('#af button'); b.disabled = true;
-    try { const j = await api(up ? 'register' : 'login', { body: { email: $('#ae').value, password: $('#ap').value, name: up ? $('#an').value : undefined } }); token = j.token; localStorage.setItem('fs_token', token); go('/app'); }
+    try { const j = await api(up ? 'register' : 'login', { body: { email: $('#ae').value, password: $('#ap').value, name: up ? $('#an').value : undefined } }); token = j.token; localStorage.setItem('fs_token', token); const pend = localStorage.getItem('fs_tpl'); if (pend) { localStorage.removeItem('fs_tpl'); try { const f = await api('forms', { body: { template: pend } }); return go(`/app/forms/${f.form.id}/edit`); } catch (_) {} } go('/app'); }
     catch (er) { $('#aerr').textContent = er.message; $('#aerr').classList.remove('hidden'); b.disabled = false; } };
+}
+
+// ---------- template gallery (a public page people land on from search and ads) ----------
+function gallery() {
+  document.title = 'Free form templates | Formsmith';
+  const T = INFO.templates.filter(t => t.id !== 'blank'), cats = [...new Set(T.map(t => t.cat || 'More'))], EM = { Business: '💼', Feedback: '💬', Events: '🎉', Marketing: '📣', Education: '🎓', HR: '🧑‍💼', Community: '🤝', More: '✨' };
+  const icon = ty => (TYPE[ty] || ['', '•'])[1];
+  $('#view').innerHTML = `<header class="top">${LOGO}<nav>${token ? '<a class="btn pri" href="/app" data-nav>My forms</a>' : '<a class="btn ghost" href="/login" data-nav>Sign in</a><a class="btn pri" href="/signup" data-nav>Start free</a>'}</nav></header>
+    <section class="tg"><h1>Free form templates</h1><p class="lead">${T.length} ready-made forms and surveys. Pick one, change anything, share the link. Free, with unlimited answers.</p>
+    <div class="tgf"><button class="on" data-c="">All</button>${cats.map(c => `<button data-c="${esc(c)}">${EM[c] || ''} ${esc(c)}</button>`).join('')}</div>
+    <div class="tgg">${T.map(t => `<article class="tgc" data-cat="${esc(t.cat || 'More')}"><div class="tgh"><span>${EM[t.cat] || '✨'}</span><small>${esc(t.cat || '')}${t.quiz ? ' · graded quiz' : ''}</small></div><h3>${esc(t.title)}</h3><p class="dim">${esc(t.desc || t.intro || '')}</p>
+      <ol class="tgq">${t.q.slice(0, 5).map(([ty, l]) => `<li><span aria-hidden="true">${icon(ty)}</span>${esc(l)}</li>`).join('')}${t.q.length > 5 ? `<li class="dim">+ ${t.q.length - 5} more</li>` : ''}</ol>
+      <button class="btn pri" data-use="${t.id}">Use this template</button></article>`).join('')}</div>
+    <p class="dim center" style="margin:30px 0">Don't see yours? <a href="${token ? '/app' : '/signup'}" data-nav>Start blank${INFO.ai ? ' or describe it and AI builds it' : ''}</a>.</p></section>`;
+  $$('[data-c]').forEach(b => b.onclick = () => { $$('[data-c]').forEach(x => x.classList.toggle('on', x === b)); $$('.tgc').forEach(c => c.hidden = !!b.dataset.c && c.dataset.cat !== b.dataset.c); });
+  $$('[data-use]').forEach(b => b.onclick = async () => { if (!token) { localStorage.setItem('fs_tpl', b.dataset.use); return go('/signup'); } b.disabled = true; try { const j = await api('forms', { body: { template: b.dataset.use } }); go(`/app/forms/${j.form.id}/edit`); } catch (e) { toast(e.message); b.disabled = false; } });
 }
 
 // ---------- app shell ----------
