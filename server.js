@@ -13,7 +13,7 @@ const RESEND = process.env.RESEND_API_KEY || '', MAIL_FROM = process.env.MAIL_FR
 const STRIPE = process.env.STRIPE_SECRET_KEY || '', CURRENCY = (process.env.CURRENCY || 'usd').toLowerCase();
 // like Tally: forms and answers are unlimited on Free (fair use); Pro removes the branding and adds webhooks and bigger uploads
 const PLANS = { free: { name: 'Free', price: 0, forms: +(process.env.FREE_FORMS || 100000), monthly: +(process.env.FREE_MONTHLY || 100000), upload: 10 }, pro: { name: 'Pro', price: +(process.env.PRO_PRICE || 19), forms: 100000, monthly: 1000000, upload: 50 } };
-const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'file', 'signature', 'statement', 'ranking', 'payment'];
+const TYPES = ['short', 'long', 'email', 'phone', 'number', 'choice', 'multi', 'dropdown', 'yesno', 'rating', 'scale', 'date', 'file', 'signature', 'statement', 'ranking', 'matrix', 'payment'];
 const FILES = path.join(DATA_DIR, 'files'); fs.mkdirSync(FILES, { recursive: true });
 
 // ---------- storage ----------
@@ -35,6 +35,8 @@ function cleanField(f, i) {
   const type = TYPES.includes(f.type) ? f.type : 'short';
   const o = { id: typeof f.id === 'string' && /^[\w-]{1,20}$/.test(f.id) ? f.id : id(5), type, label: clean(f.label, 300) || `Question ${i + 1}`, help: clean(f.help, 500), required: !!f.required && type !== 'statement' };
   if (['choice', 'multi', 'dropdown'].includes(type)) { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 50); if (!o.options.length) o.options = ['Option 1', 'Option 2']; o.other = !!f.other && type !== 'dropdown'; }
+  if (type === 'matrix') { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 20); if (!o.options.length) o.options = ['Quality', 'Price', 'Service'];
+    o.cols = [...new Set((Array.isArray(f.cols) ? f.cols : []).map(x => clean(x, 40)).filter(Boolean))].slice(0, 10); if (o.cols.length < 2) o.cols = ['Poor', 'OK', 'Good', 'Great']; }
   if (type === 'ranking') { o.options = (Array.isArray(f.options) ? f.options : []).map(x => clean(x, 120)).filter(Boolean).slice(0, 20); if (o.options.length < 2) o.options = ['First thing', 'Second thing', 'Third thing']; }
   if (type === 'payment') { o.amount = Math.max(0.5, Math.min(100000, Math.round((+f.amount || 10) * 100) / 100)); o.currency = ['usd', 'gbp', 'eur', 'inr', 'cad', 'aud'].includes(f.currency) ? f.currency : 'usd'; o.required = true; }
   if (['choice', 'dropdown', 'yesno'].includes(type) && f.correct != null && f.correct !== '') { const c = clean(f.correct, 120); if (type === 'yesno' ? ['Yes', 'No'].includes(c) : (o.options || []).includes(c)) o.correct = c; }
@@ -75,7 +77,7 @@ function cleanForm(b, f = {}) {
 const MM_KEY = process.env.MINIMAX_API_KEY || '', MM_BASE = (process.env.MINIMAX_BASE_URL || 'https://api.minimax.io/v1').replace(/\/$/, ''), MM_MODEL = process.env.MINIMAX_MODEL || 'MiniMax-M3';
 async function aiForm(prompt) {
   const sys = `You design short, friendly online forms. Reply with JSON only, no prose: {"title": string, "intro": string, "thanks": string, "fields": [ ... ]}.
-Each field: {"type": one of short|long|email|phone|number|url|date|choice|multi|dropdown|yesno|rating|scale|ranking|statement, "label": string, "help": string (optional), "required": boolean, "options": [strings] (only for choice|multi|dropdown|ranking), "max": 5 (rating), "min": 0, "max": 10 (scale)}.
+Each field: {"type": one of short|long|email|phone|number|url|date|choice|multi|dropdown|yesno|rating|scale|ranking|matrix|statement, "label": string, "help": string (optional), "required": boolean, "options": [strings] (only for choice|multi|dropdown|ranking; for matrix these are the rows), "cols": [strings] (matrix columns, e.g. ["Poor","OK","Good","Great"]), "max": 5 (rating), "min": 0, "max": 10 (scale)}.
 Rules: 3 to 12 questions; plain, warm wording; ask the name and email only when the form needs to reply to people; put the most important question first; options short.`;
   const r = await fetch(MM_BASE + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + MM_KEY }, body: JSON.stringify({ model: MM_MODEL, temperature: 0.5, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }] }), signal: AbortSignal.timeout(60000) });
   const j = await r.json().catch(() => ({})); if (!r.ok || !j.choices) throw new Error('The AI is not available right now. Try again in a minute.');
@@ -108,6 +110,7 @@ function checkAnswer(f, v) {
     case 'yesno': return ['Yes', 'No'].includes(s) ? null : 'Please answer yes or no.';
     case 'rating': return Number.isInteger(+s) && +s >= 1 && +s <= f.max ? null : 'Please pick a rating.';
     case 'scale': return Number.isInteger(+s) && +s >= f.min && +s <= f.max ? null : 'Please pick a number.';
+    case 'matrix': { if (!v || typeof v !== 'object' || Array.isArray(v)) return 'Please answer each row.'; for (const [k, x] of Object.entries(v)) if (!f.options.includes(k) || !f.cols.includes(x)) return 'Please pick from the columns.'; return f.required && f.options.some(o => !v[o]) ? 'Please answer every row.' : null; }
     case 'ranking': return Array.isArray(v) && v.length === f.options.length && f.options.every(o => v.includes(o)) ? null : 'Please put all the items in order.';
     case 'payment': return null;
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(s) ? null : 'Please pick a date.';
