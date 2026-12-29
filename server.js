@@ -177,7 +177,7 @@ function finish(f, r, owner, out, hid, req, res) {
         return send(res, 200, { ok: true, thanks: f.thanks, redirect: f.redirect, ...(r.max ? { score: r.score, max: r.max } : {}), ...(r.calc != null && f.calc ? { calc: calcOf(f, r.answers) } : {}) });
 }
 // ---------- http ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
+const MIME = { '.xml': 'application/xml; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 // Custom domains (Pro): the owner's forms on their own domain, e.g. forms.theirsite.com. Shipvolta adds the domain
 // and the HTTPS certificate through its API (SHIPVOLTA_API_KEY from the app page) and tells us the domain in X-Shipvolta-Domain.
