@@ -189,7 +189,7 @@ const domOut = u => u.domain ? { name: u.domain.name, status: u.domain.status, e
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
 const pubForm = f => ({ calc: f.calc && f.calc.on ? f.calc : null, quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
-const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, created: f.created, updated: f.updated });
+const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, reach: f.reach || {}, created: f.created, updated: f.updated });
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
@@ -248,6 +248,7 @@ http.createServer(async (req, res) => {
         fs.mkdirSync(path.join(FILES, f.id), { recursive: true }); fs.writeFileSync(path.join(FILES, f.id, key), buf);
         db.files[key] = { form: f.id, field: q.id, name, type: mt[1].slice(0, 100), size: buf.length, at: Date.now() }; save();
         return send(res, 200, { file: { key, name, size: buf.length } }); }
+      if ((m = M('POST', /^\/api\/f\/([\w-]+)\/reach$/))) { const f = fslug(m[1]), q = clean(b.q, 40); if (f && f.fields.some(x => x.id === q) && !limited('reach:' + ip, 600, 36e5)) { f.reach = f.reach || {}; f.reach[q] = (f.reach[q] || 0) + 1; save(); } return send(res, 200, { ok: true }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)\/start$/))) { const f = fslug(m[1]); if (f) { f.starts = (f.starts || 0) + 1; save(); } return send(res, 200, { ok: true }); }
       if ((m = M('POST', /^\/api\/f\/([\w-]+)$/))) {
         const f = fslug(m[1]); if (!f) return send(res, 404, { error: 'This form does not exist.' });
