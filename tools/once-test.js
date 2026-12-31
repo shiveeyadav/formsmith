@@ -1,0 +1,20 @@
+// One answer per person, and a copy of the answers e-mailed to the person who answered.
+const { spawn } = require('child_process'), http = require('http'), fs = require('fs');
+const PORT = 3996, B = 'http://127.0.0.1:' + PORT; let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
+const mails = []; const rs = http.createServer((q, r) => { let b = ''; q.on('data', c => b += c); q.on('end', () => { mails.push(JSON.parse(b)); r.setHeader('Content-Type', 'application/json'); r.end('{"id":"m"}'); }); }).listen(4988);
+fs.rmSync('/tmp/fsonce', { recursive: true, force: true });
+const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, DATA_DIR: '/tmp/fsonce', RESEND_API_KEY: 'r', RESEND_API: 'http://127.0.0.1:4988' }, stdio: 'ignore' });
+const j = async (p, b, t, m) => { const r = await fetch(B + '/api/' + p, { method: m || (b ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
+(async () => { await new Promise(r => setTimeout(r, 800));
+  const T = (await j('register', { email: 'own@x.com', password: 'secret123', name: 'O' })).d.token;
+  let r = await j('forms', { title: 'Feedback', fields: [{ type: 'short', label: 'Name', required: true }, { type: 'email', label: 'Your email' }, { type: 'rating', label: 'How was it?' }] }, T); const f = r.d.form; ok(!!f, 'form made');
+  r = await j('forms/' + f.id, { ...f, title: 'Feedback', once: true, copy: true, fields: [{ type: 'short', label: 'Name', required: true }, { type: 'email', label: 'Your email' }, { type: 'rating', label: 'How was it?' }] }, T, 'PUT'); ok(r.d.form && r.d.form.once && r.d.form.copy, 'one-per-person and copy switched on');
+  const [qn, qe, qr] = r.d.form.fields.map(x => x.id), dev = 'a'.repeat(32);
+  r = await j('f/' + f.slug); ok(r.d.form.once === true, 'public form knows it takes one answer');
+  r = await j('f/' + f.slug, { answers: { [qn]: 'Ana', [qe]: 'ana@x.com', [qr]: 5 }, device: dev }); ok(r.s === 200, 'first answer accepted');
+  await new Promise(r => setTimeout(r, 300)); const m = mails.find(x => [].concat(x.to)[0] === 'ana@x.com'); ok(m && /Your answers: Feedback/.test(m.subject) && m.html.includes('Ana'), 'person got a copy of their answers');
+  r = await j('f/' + f.slug, { answers: { [qn]: 'Ana again' }, device: dev }); ok(r.s === 409 && r.d.already, 'second answer from the same device refused');
+  r = await j('f/' + f.slug, { answers: { [qn]: 'Bo' }, device: 'b'.repeat(32) }); ok(r.s === 200, 'someone else can still answer');
+  r = await j('forms/' + f.id, { once: false }, T, 'PUT'); r = await j('f/' + f.slug, { answers: { [qn]: 'Ana 3' }, device: dev }); ok(r.s === 200, 'switched off: repeat answers allowed');
+  console.log(`\n${pass} passed, ${fail} failed`); srv.kill(); rs.close(); process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); srv.kill(); process.exit(1); });

@@ -173,6 +173,8 @@ function builder() {
       <label class="lb">Stop after this many answers</label><input class="in" id="lim" type="number" min="0" placeholder="No limit" value="${F.limit || ''}">
       <label class="lb">Close on</label><input class="in" id="cat" type="date" value="${F.closeAt ? new Date(F.closeAt).toISOString().slice(0, 10) : ''}">
       <label class="chk" style="margin-top:12px"><input type="checkbox" id="ntf" ${F.notify ? 'checked' : ''}> Email me every new answer</label>
+      <label class="chk" style="margin-top:8px"><input type="checkbox" id="cpy" ${F.copy ? 'checked' : ''}> Email people a copy of their answers <span class="dim small">(needs an Email question)</span></label>
+      <label class="chk" style="margin-top:8px"><input type="checkbox" id="onc" ${F.once ? 'checked' : ''}> One answer per person</label>
       <label class="chk" style="margin-top:8px"><input type="checkbox" id="qz" ${F.quiz ? 'checked' : ''}> Quiz: mark correct answers and show the score at the end</label>
       <label class="chk" style="margin-top:8px"><input type="checkbox" id="clc" ${F.calc && F.calc.on ? 'checked' : ''}> Calculator: add up a total (price, points)</label>
       ${F.calc && F.calc.on ? `<div class="calcset"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><label class="lb">Name</label><input class="in" id="clab" value="${esc(F.calc.label || 'Total')}" maxlength="40"></div><div><label class="lb">Start at</label><input class="in" id="cbase" type="number" step="any" value="${F.calc.base || 0}"></div>
@@ -208,6 +210,7 @@ function builder() {
   $('#opn').onchange = () => { F.closed = !$('#opn').checked; queue(); }; $('#lim').onchange = () => { F.limit = +$('#lim').value || 0; queue(); };
   $('#cat').onchange = () => { F.closeAt = $('#cat').value ? new Date($('#cat').value + 'T23:59:59').getTime() : 0; queue(); };
   $('#ntf').onchange = () => { F.notify = $('#ntf').checked; queue(); };
+  $('#cpy').onchange = () => { F.copy = $('#cpy').checked; queue(); }; $('#onc').onchange = () => { F.once = $('#onc').checked; queue(); };
   $('#qz').onchange = () => { F.quiz = $('#qz').checked; queue(); re(); };
   $('#clc').onchange = () => { F.calc = $('#clc').checked ? { on: true, label: (F.calc && F.calc.label) || 'Total', prefix: (F.calc && F.calc.prefix) || '', suffix: (F.calc && F.calc.suffix) || '', base: (F.calc && F.calc.base) || 0 } : { on: false }; queue(); re(); };
   const cs = () => { F.calc = { on: true, label: $('#clab').value, prefix: $('#cpre').value, suffix: $('#csuf').value, base: +$('#cbase').value || 0 }; queue(); };
@@ -295,6 +298,11 @@ async function publicForm(slug) {
     for (let k = 0; k < 5; k++) { try { j = await api('f/' + slug + '/paid', { body: { response: paidId } }); break; } catch (e) { msg = e.message; if (e.status !== 402) break; await new Promise(r => setTimeout(r, 2000)); } }
     history.replaceState(null, '', location.pathname); if (j) { if (j.redirect) { location.href = j.redirect; return; } $('#view').innerHTML = `<div class="fz" data-t="${form.theme}">${thanksHTML(j)}</div>`; return; } toast(msg); }
   const A = {}, t0 = Date.now(); let started = false, i = -1, dir = 1, err = '';
+  // one answer per person: a random id kept on this device
+  let DEV = ''; try { DEV = localStorage.getItem('fs_dev') || ''; if (!DEV) { DEV = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join(''); localStorage.setItem('fs_dev', DEV); } } catch (_) {}
+  if (form.once && !embed) { try { if (localStorage.getItem('fs_done_' + slug)) return root(`<div class="stage"><div class="slide done"><div class="em">✅</div><h1>You have already answered</h1><p class="help">This form takes one answer per person. Thank you!</p></div></div>`); } catch (_) {} }
+  // pre-fill from the link: ?q=<question id or the question's words>=value, e.g. ?email=ana@x.com
+  { const sp = new URLSearchParams(location.search), norm = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, ''); for (const [k, v] of sp) { const f = form.fields.find(q => q.id === k || norm(q.label) === norm(k) || (q.type === norm(k) && ['email', 'phone'].includes(q.type))); if (f && v && ['short', 'long', 'email', 'phone', 'number', 'date', 'url'].includes(f.type)) A[f.id] = f.type === 'number' ? +v : v; else if (f && v && ['choice', 'dropdown'].includes(f.type) && (f.options || []).includes(v)) A[f.id] = v; } }
   // progress is kept on this device, so someone who leaves halfway finds their answers when they come back
   const PK = 'fs_prog_' + slug, keep = f => !['file', 'signature', 'payment'].includes(f.type);
   try { const old = JSON.parse(localStorage.getItem(PK) || 'null'); if (old && Date.now() - old.at < 30 * 864e5) { let n = 0; for (const f of form.fields) if (keep(f) && old.a[f.id] != null) { A[f.id] = old.a[f.id]; n++; } if (n) setTimeout(() => toast('Welcome back. Your answers so far are saved on this device.'), 400); } } catch (_) {}
@@ -370,9 +378,9 @@ async function publicForm(slug) {
   };
   let sending = false;
   const submit = async () => { if (sending) return; sending = true; const box = $('#sendb'); box && (box.textContent = 'Sending…');
-    try { const j = await api('f/' + slug, { body: { answers: A, hidden: HID, password: FPW || undefined, secs: Math.round((Date.now() - t0) / 1000), website: ($('#hp') || {}).value || '' } });
+    try { const j = await api('f/' + slug, { body: { answers: A, hidden: HID, device: DEV || undefined, password: FPW || undefined, secs: Math.round((Date.now() - t0) / 1000), website: ($('#hp') || {}).value || '' } });
       if (j.pay) { forget(); box && (box.textContent = 'Opening secure payment…'); (embed ? window.top : window).location.href = j.pay; return; }
-      forget(); if (j.redirect) { location.href = j.redirect; return; }
+      forget(); if (form.once) try { localStorage.setItem('fs_done_' + slug, '1'); } catch (_) {} if (j.redirect) { location.href = j.redirect; return; }
       root(thanksHTML(j)); }
     catch (e) { sending = false; if (e.field && form.layout === 'focus') { const k = qs().findIndex(f => f.id === e.field); if (k >= 0) { i = k; err = e.message; return draw(); } } if (box) box.textContent = form.button || 'Submit'; toast(e.message); } };
 

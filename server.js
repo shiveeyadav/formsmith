@@ -64,6 +64,8 @@ function cleanForm(b, f = {}) {
   if (b.limit !== undefined) f.limit = Math.max(0, Math.min(1e6, Math.round(+b.limit || 0)));
   if (b.closeAt !== undefined) f.closeAt = b.closeAt ? Math.max(0, +new Date(b.closeAt) || 0) : 0;
   if (b.notify !== undefined) f.notify = !!b.notify;
+  if (b.copy !== undefined) f.copy = !!b.copy; // e-mail the person who answered a copy of their answers (needs an e-mail question)
+  if (b.once !== undefined) f.once = !!b.once; // one answer per person (per device), like Tally
   if (b.button !== undefined) f.button = clean(b.button, 40);
   // hidden fields: values read from the link, e.g. ?source=newsletter
   if (b.calc !== undefined) { const c = b.calc || {}; f.calc = c.on ? { on: true, label: clean(c.label, 40) || 'Total', prefix: clean(c.prefix, 6), suffix: clean(c.suffix, 12), base: isFinite(+c.base) ? Math.round(+c.base * 100) / 100 : 0 } : null; }
@@ -167,8 +169,9 @@ const unlocked = (f, pw) => !f.pw || (pw && checkPw(String(pw).slice(0, 100), f.
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function finish(f, r, owner, out, hid, req, res) {
-        db.responses[r.id] = r; f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
+        db.responses[r.id] = r; if (r.dev) { f.devices = f.devices || []; if (!f.devices.includes(r.dev)) f.devices.push(r.dev); if (f.devices.length > 20000) f.devices.shift(); } f.count = (f.count || 0) + 1; owner.usage = usage(owner) + 1; save();
         if (f.notify) mail(f.owner, `New answer: ${f.title}`, `<h2>${esc(f.title)}</h2>${f.fields.filter(q => q.id in out).map(q => `<p><b>${esc(q.label)}</b><br>${esc([].concat(out[q.id]).join(', '))}</p>`).join('')}<p><a href="${base(req)}/app/forms/${f.id}/results">See all answers</a></p>`);
+        if (f.copy) { const eq = f.fields.find(q => q.type === 'email' && typeof out[q.id] === 'string'); if (eq) mail(out[eq.id], `Your answers: ${f.title}`, `<p>Thanks for filling in <b>${esc(f.title)}</b>. Here is a copy of what you sent.</p>${f.fields.filter(q => q.id in out && q.type !== 'payment').map(q => `<p><b>${esc(q.label)}</b><br>${esc(out[q.id] && out[q.id].key ? (out[q.id].name || 'File') : [].concat(typeof out[q.id] === 'object' && !Array.isArray(out[q.id]) ? Object.entries(out[q.id]).map(([k, v]) => k + ': ' + v) : out[q.id]).join(', '))}</p>`).join('')}${r.max ? `<p><b>Score:</b> ${r.score} / ${r.max}</p>` : ''}`); }
         if (f.webhook && planOf(owner) === 'pro') { // send the answer to the owner's own system (Zapier, Make, their server…)
           const payload = { event: 'form.response', form: { id: f.id, title: f.title }, response: { id: r.id, submitted: new Date(r.at).toISOString(), hidden: hid, ...(r.calc != null ? { calculation: { label: f.calc ? f.calc.label : 'Total', value: r.calc } } : {}),
             answers: f.fields.filter(q => q.id in out).map(q => ({ id: q.id, question: q.label, type: q.type, answer: out[q.id] && out[q.id].key ? `${base(req)}/files/${out[q.id].key}` : out[q.id] })) } };
@@ -188,8 +191,8 @@ const domainOwner = req => { const h = String(req.headers['x-shipvolta-domain'] 
 const domOut = u => u.domain ? { name: u.domain.name, status: u.domain.status, error: u.domain.error || null, records: u.domain.records || [], home: u.domain.home || '' } : null;
 const base = req => PUBLIC_URL || ((req.headers['x-forwarded-proto'] || 'http') + '://' + req.headers.host);
 const rate = new Map(); const limited = (k, max, ms) => { const a = (rate.get(k) || []).filter(t => Date.now() - t < ms); if (a.length >= max) return true; a.push(Date.now()); rate.set(k, a); return false; };
-const pubForm = f => ({ calc: f.calc && f.calc.on ? f.calc : null, quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
-const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, reach: f.reach || {}, created: f.created, updated: f.updated });
+const pubForm = f => ({ once: !!f.once, calc: f.calc && f.calc.on ? f.calc : null, quiz: !!f.quiz, slug: f.slug, title: f.title, intro: f.intro, fields: f.fields, layout: f.layout, theme: f.theme, thanks: f.thanks, redirect: f.redirect, button: f.button, open: isOpen(f), hidden: f.hidden || [], upload: PLANS[planOf(db.users[f.owner])].upload, branding: planOf(db.users[f.owner]) !== 'pro' });
+const ownForm = f => ({ ...pubForm(f), password: !!f.pw, id: f.id, closed: !!f.closed, limit: f.limit || 0, closeAt: f.closeAt || 0, notify: !!f.notify, copy: !!f.copy, webhook: f.webhook || '', count: f.count || 0, views: f.views || 0, starts: f.starts || 0, reach: f.reach || {}, created: f.created, updated: f.updated });
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), p = url.pathname, ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
@@ -255,6 +258,8 @@ http.createServer(async (req, res) => {
         if (!isOpen(f)) return send(res, 410, { error: 'This form is closed and no longer takes answers.' });
         if (b.website) return send(res, 200, { ok: true }); // bots fill the hidden field
         if (!unlocked(f, b.password)) return send(res, 401, { error: 'This form is protected.' });
+        const dev = f.once ? require('crypto').createHash('sha256').update(f.id + ':' + clean(b.device, 64)).digest('hex').slice(0, 24) : '';
+        if (f.once && clean(b.device, 64).length >= 16 && (f.devices || []).includes(dev)) return send(res, 409, { error: 'You have already answered this form. Thank you!', already: true });
         if (limited('sub:' + ip + f.id, 30, 36e5)) return send(res, 429, { error: 'Too many answers from you. Try again later.' });
         const owner = db.users[f.owner]; if (usage(owner) >= PLANS[planOf(owner)].monthly) return send(res, 402, { error: 'This form has reached its monthly answer limit. Please contact the form owner.' });
         const a = b.answers && typeof b.answers === 'object' ? b.answers : {}, out = {}, seen = path_(f, a);
@@ -264,7 +269,7 @@ http.createServer(async (req, res) => {
           const e = checkAnswer(q, v); delete q.form; if (e) return send(res, 400, { error: e, field: q.id }); if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) out[q.id] = q.type === 'number' || q.type === 'rating' || q.type === 'scale' ? +v : v; }
         const hid = {}; for (const k of f.hidden || []) { const v = b.hidden && b.hidden[k]; if (v != null && v !== '') hid[k] = clean(v, 300); }
         const pay = seen.find(q => q.type === 'payment'), sc = f.quiz ? scoreOf(f, out) : null;
-        const cl = calcOf(f, out), r = { id: id(8), form: f.id, at: Date.now(), answers: out, ...(sc ? { score: sc.score, max: sc.max } : {}), ...(cl ? { calc: cl.value } : {}), ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
+        const cl = calcOf(f, out), r = { id: id(8), ...(dev ? { dev } : {}), form: f.id, at: Date.now(), answers: out, ...(sc ? { score: sc.score, max: sc.max } : {}), ...(cl ? { calc: cl.value } : {}), ...(Object.keys(hid).length ? { hidden: hid } : {}), secs: Math.max(0, Math.min(36000, Math.round(+b.secs || 0))) };
         for (const v of Object.values(out)) if (v && v.key && db.files[v.key]) db.files[v.key].response = r.id;
         if (pay) { // hold the answer until the payment is made on the owner's Stripe
           if (!owner.stripeKey) return send(res, 400, { error: 'This form cannot take payments right now. Please contact its owner.' });
