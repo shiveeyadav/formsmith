@@ -300,7 +300,6 @@ async function publicForm(slug) {
   const A = {}, t0 = Date.now(); let started = false, i = -1, dir = 1, err = '';
   // one answer per person: a random id kept on this device
   let DEV = ''; try { DEV = localStorage.getItem('fs_dev') || ''; if (!DEV) { DEV = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join(''); localStorage.setItem('fs_dev', DEV); } } catch (_) {}
-  if (form.once && !embed) { try { if (localStorage.getItem('fs_done_' + slug)) return root(`<div class="stage"><div class="slide done"><div class="em">✅</div><h1>You have already answered</h1><p class="help">This form takes one answer per person. Thank you!</p></div></div>`); } catch (_) {} }
   // pre-fill from the link: ?q=<question id or the question's words>=value, e.g. ?email=ana@x.com
   { const sp = new URLSearchParams(location.search), norm = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, ''); for (const [k, v] of sp) { const f = form.fields.find(q => q.id === k || norm(q.label) === norm(k) || (q.type === norm(k) && ['email', 'phone'].includes(q.type))); if (f && v && ['short', 'long', 'email', 'phone', 'number', 'date', 'url'].includes(f.type)) A[f.id] = f.type === 'number' ? +v : v; else if (f && v && ['choice', 'dropdown'].includes(f.type) && (f.options || []).includes(v)) A[f.id] = v; } }
   // progress is kept on this device, so someone who leaves halfway finds their answers when they come back
@@ -323,6 +322,7 @@ async function publicForm(slug) {
     if (f.type === 'number') { if (!isFinite(+v)) return 'Please enter a number'; if (f.minV != null && +v < f.minV) return `The smallest number is ${f.minV}`; if (f.maxV != null && +v > f.maxV) return `The biggest number is ${f.maxV}`; } return ''; };
   const branding = form.branding && !embed ? '<a class="brand" href="/" target="_blank" rel="noopener">Made with Formsmith</a>' : '';
   const root = c => { $('#view').innerHTML = `<div class="fz" data-t="${form.theme}">${c}${branding}</div>`; };
+  if (form.once && !embed) { try { if (localStorage.getItem('fs_done_' + slug)) return root(`<div class="stage"><div class="slide done"><div class="em">✅</div><h1>You have already answered</h1><p class="help">This form takes one answer per person. Thank you!</p></div></div>`); } catch (_) {} }
   const SEEN = new Set(); const start = () => { if (!started) { started = true; fetch('/api/f/' + slug + '/start', { method: 'POST' }); } };
   const answerUI = (f, k) => { const v = A[f.id], L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     switch (f.type) {
